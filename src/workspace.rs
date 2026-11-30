@@ -404,7 +404,7 @@ pub(crate) fn excluded(exclude: &[String], name: &str, path: &str) -> bool {
         .any(|pat| matches(pat, name) || matches(pat, path))
 }
 
-fn matches(pattern: &str, value: &str) -> bool {
+pub(crate) fn matches(pattern: &str, value: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => value.starts_with(prefix),
         None => pattern == value,

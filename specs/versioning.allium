@@ -420,7 +420,9 @@ config {
     -- fixed: groups of packages that always release at one shared
     -- version: the highest version in the group, bumped by the highest
     -- level any member needs. A member with no changeset of its own comes
-    -- along. A pre-release of a member takes the whole group. Members
+    -- along. An entry with a trailing `*` names every package whose name
+    -- starts with the rest, and must match at least one. A pre-release
+    -- of a member takes the whole group. Members
     -- whose committed versions differ are warned about until a release
     -- aligns them. A package is in at most one group. Packages whose
     -- first versioned file is the root Cargo.toml share its version, so

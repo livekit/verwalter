@@ -297,7 +297,8 @@ pub struct Versioning {
     pub changelog: Option<String>,
     /// Groups of packages that always release at one shared version: the
     /// highest version in the group, bumped by the highest level any
-    /// member needs. `fixed = [["play-core", "play-ffi"]]`.
+    /// member needs. `fixed = [["play-core", "play-ffi"]]`. A trailing `*`
+    /// matches a name prefix: `"play-plugin-*"`.
     pub fixed: Vec<Vec<String>>,
     pub dependent_bump_level: BumpLevel,
     /// Pre-release label: `1.6.0-rc.1`. Written as PEP 440 in pyproject.toml and .py files
@@ -617,6 +618,33 @@ impl Config {
                     );
                 }
             }
+        }
+        // Spec: config.versioning.fixed. A trailing `*` stands for every
+        // package whose name starts with the rest.
+        for group in &mut config.versioning.fixed {
+            let mut names: Vec<String> = Vec::new();
+            for entry in group.iter() {
+                let found: Vec<&String> = if entry.ends_with('*') {
+                    let found: Vec<&String> = config
+                        .packages
+                        .keys()
+                        .filter(|n| crate::workspace::matches(entry, n))
+                        .collect();
+                    ensure!(
+                        !found.is_empty(),
+                        "fixed group entry {entry} matches no package"
+                    );
+                    found
+                } else {
+                    vec![entry]
+                };
+                for name in found {
+                    if !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+            }
+            *group = names;
         }
         // Spec: config.versioning.fixed. Packages whose version is the
         // root Cargo.toml's cannot differ: they form one group, joined to
@@ -1112,6 +1140,11 @@ release.mode = "tag_and_release"
         assert!(e.to_string().contains("unknown package x"));
         let e = with("[[\"livekit-protocol\"], [\"livekit-protocol\"]]").unwrap_err();
         assert!(e.to_string().contains("two fixed groups"));
+        // A trailing `*` matches a name prefix.
+        let c = with("[[\"livekit-p*\", \"livekit-ffi\"]]").unwrap();
+        assert_eq!(c.fixed_with("livekit-ffi"), ["livekit-protocol"]);
+        let e = with("[[\"nothing-*\"]]").unwrap_err();
+        assert!(e.to_string().contains("nothing-* matches no package"));
     }
 
     // Spec: Package.dependencies. Configured ones must name another package.

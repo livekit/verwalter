@@ -142,7 +142,7 @@
           "default": null
         },
         "fixed": {
-          "description": "Groups of packages that always release at one shared version: the\nhighest version in the group, bumped by the highest level any\nmember needs. `fixed = [[\"play-core\", \"play-ffi\"]]`.",
+          "description": "Groups of packages that always release at one shared version: the\nhighest version in the group, bumped by the highest level any\nmember needs. `fixed = [[\"play-core\", \"play-ffi\"]]`. A trailing `*`\nmatches a name prefix: `\"play-plugin-*\"`.",
           "type": "array",
           "items": {
             "type": "array",
