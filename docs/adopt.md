@@ -271,7 +271,7 @@ on every push to `main`, often a `snapshot` job that runs
 | `.changeset/config.json` | `verwalter.toml` |
 |---|---|
 | `baseBranch` | `[git] base_branch` |
-| `fixed` | `[versioning] fixed`. Globs such as `@scope/plugin-*` are not supported: list the names. |
+| `fixed` | `[versioning] fixed`. A trailing `*` matches a name prefix: `@scope/plugin-*`. Other globs are not supported. |
 | `linked` | No equivalent. Use `fixed`, or leave the packages independent. |
 | `ignore` | `[workspace] exclude`. A `private: true` package is left out on its own. |
 | `updateInternalDependencies` | `[versioning] dependent_bump_level` (default `patch`). |

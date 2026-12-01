@@ -45,7 +45,7 @@ publish_dry_run = true          # release PRs: dry-run each publish command. Def
 [versioning]                     # what a release changes
 files = ["Cargo.toml"]           # default for every package; relative to its path. Unset: a found member takes its own manifest
 changelog = "CHANGELOG.md"       # default; relative to the package's path. `false` keeps no changelog
-fixed = [["livekit-ffi", "livekit-ffi-node"]]  # groups that release at one shared version
+fixed = [["livekit-ffi", "livekit-ffi-node"]]  # groups that release at one shared version. A trailing `*` matches a name prefix: "livekit-ffi-*"
 dependent_bump_level = "patch"   # default
 prerelease_label = "rc"          # 1.6.0-rc.1, written as 1.6.0rc1 in pyproject.toml and .py files
 
