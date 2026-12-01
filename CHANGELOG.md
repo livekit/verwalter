@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.33.0-rc.1
+
+### Minor Changes
+
+- Accept a trailing `*` in `[versioning] fixed` entries: `"@scope/plugin-*"` names every package whose name starts with `@scope/plugin-`. - [#148](https://github.com/livekit/verwalter/pull/148) ([@lukasIO](https://github.com/lukasIO))
+
 ## 0.32.0
 
 ### Minor Changes
