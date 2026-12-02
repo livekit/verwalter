@@ -39,6 +39,7 @@ pin_files = ["Cargo.toml"]       # workspace manifests; each release updates its
 
 [check]                          # contributor and release PRs, for `verwalter check`
 exempt_label = "internal"       # default: PRs with this label need no changeset
+dependency_bots = ["renovate[bot]", "dependabot[bot]"]  # default: their PRs need no changeset; a commit of theirs that changes runtime dependencies is a patch release
 api = "cargo semver-checks --baseline-rev $(git merge-base origin/${GITHUB_BASE_REF:-main} HEAD) 2>&1 | tee /dev/stderr | sed -n 's/.*requires new \\([a-z]*\\) version.*/\\1/p'"
 publish_dry_run = true          # release PRs: dry-run each publish command. Default: off
 

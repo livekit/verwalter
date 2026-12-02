@@ -639,6 +639,77 @@ pub fn uv_lock_projects(content: &str) -> Vec<String> {
         .collect()
 }
 
+/// Spec: DependencyUpdate. The runtime dependencies this manifest names,
+/// each with its requirement, as entries to compare between two commits:
+/// the sections internal_dependencies reads, and the target-specific
+/// ones of Cargo.toml. A Cargo dependency with `workspace = true` takes
+/// its requirement from `workspace`, the root Cargo.toml. Empty for a
+/// file that is no manifest or does not parse.
+pub fn runtime_dependencies(
+    path: &str,
+    content: &str,
+    workspace: Option<&str>,
+) -> std::collections::BTreeSet<String> {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    match file_name {
+        "Cargo.toml" => {
+            let Ok(doc) = content.parse::<toml::Table>() else {
+                return Default::default();
+            };
+            let workspace: Option<toml::Table> = workspace.and_then(|w| w.parse().ok());
+            let inherited = |name: &str| {
+                workspace
+                    .as_ref()
+                    .and_then(|w| w.get("workspace")?.get("dependencies")?.get(name))
+                    .map(|v| v.to_string())
+                    .unwrap_or_default()
+            };
+            let mut tables: Vec<&toml::Table> = doc
+                .get("dependencies")
+                .and_then(|d| d.as_table())
+                .into_iter()
+                .collect();
+            if let Some(targets) = doc.get("target").and_then(|t| t.as_table()) {
+                tables.extend(
+                    targets
+                        .values()
+                        .filter_map(|t| t.get("dependencies")?.as_table()),
+                );
+            }
+            tables
+                .iter()
+                .flat_map(|t| t.iter())
+                .map(|(name, spec)| {
+                    let from_workspace =
+                        if spec.get("workspace").and_then(|w| w.as_bool()) == Some(true) {
+                            inherited(name)
+                        } else {
+                            String::new()
+                        };
+                    format!("{name} {spec} {from_workspace}")
+                })
+                .collect()
+        }
+        "package.json" => {
+            let Ok(json) = serde_json::from_str::<serde_json::Value>(content) else {
+                return Default::default();
+            };
+            ["dependencies", "peerDependencies", "optionalDependencies"]
+                .iter()
+                .filter_map(|s| Some((s, json.get(s)?.as_object()?)))
+                .flat_map(|(s, deps)| deps.iter().map(move |(n, v)| format!("{s} {n} {v}")))
+                .collect()
+        }
+        "pyproject.toml" => pyproject_requirements(content).into_iter().collect(),
+        "go.mod" => go_mod_lines(content)
+            .into_iter()
+            .filter_map(|(_, entry)| entry)
+            .map(|(path, version)| format!("{path} {version}"))
+            .collect(),
+        _ => Default::default(),
+    }
+}
+
 /// Spec: internal_dependencies. Which of `candidates` (the other package
 /// names in the repo, module paths for go.mod) this manifest depends on.
 /// Only runtime dependencies count: a devDependency (package.json) does
@@ -705,6 +776,34 @@ pub fn internal_dependencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Spec: DependencyUpdate. Only the runtime sections count.
+    #[test]
+    fn runtime_dependencies_leave_out_dev_sections() {
+        let deps = |path: &str, content: &str| runtime_dependencies(path, content, None);
+        let json = |dev: &str, run: &str| {
+            format!(
+                r#"{{"dependencies": {{"jose": "{run}"}}, "devDependencies": {{"vite": "{dev}"}}}}"#
+            )
+        };
+        assert_eq!(
+            deps("package.json", &json("6", "6.2")),
+            deps("package.json", &json("7", "6.2"))
+        );
+        assert_ne!(
+            deps("package.json", &json("6", "6.2")),
+            deps("package.json", &json("6", "6.3"))
+        );
+        let py =
+            |dep: &str| format!("[project]\nname = \"x\"\ndependencies = [\"aiohttp{dep}\"]\n");
+        assert_ne!(
+            deps("pyproject.toml", &py(">=3.14.3")),
+            deps("pyproject.toml", &py(">=3.14.4"))
+        );
+        let go = |v: &str| format!("module x\n\nrequire github.com/pion/webrtc/v4 {v}\n");
+        assert_ne!(deps("go.mod", &go("v4.1.0")), deps("go.mod", &go("v4.1.1")));
+        assert!(deps("pubspec.yaml", "dependencies:\n  a: 1\n").is_empty());
+    }
 
     fn v(s: &str) -> Version {
         s.parse().unwrap()

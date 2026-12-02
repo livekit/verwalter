@@ -82,7 +82,11 @@ pub fn create(repo: &Repo, plan: &[PlannedRelease], base: &str) -> Result<Option
         // Spec: ConsumeChangesets. Every pending changeset names a package
         // in this PR, so every file goes.
         let dir = worktree.join(crate::repo::CHANGESET_DIR);
-        for c in &repo.changesets {
+        for c in repo
+            .changesets
+            .iter()
+            .filter(|c| c.dependency_commit.is_none())
+        {
             fs::remove_file(dir.join(&c.file))?;
         }
         Ok(())
