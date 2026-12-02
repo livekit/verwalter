@@ -56,21 +56,45 @@ tool's own report there.
 |---|---|---|
 | cargo-semver-checks | `cargo semver-checks --baseline-rev $(git merge-base origin/${GITHUB_BASE_REF:-main} HEAD) 2>&1 \| tee /dev/stderr \| sed -n 's/.*requires new \([a-z]*\) version.*/\1/p'` | `major`, `minor` |
 | griffe | `griffe check <module> -a $(git merge-base origin/${GITHUB_BASE_REF:-main} HEAD) >/dev/null \|\| echo major` | `major` |
-| break-check | `break-check --tagPattern="refs/tags/$VERWALTER_PACKAGE@" --pattern='tests/public/**/*' --testCommand='node --test tests/public/**/*.test.js' --certifyCommand=false 1>&2 \|\| echo major` | `major` |
+| [break-check](https://github.com/clerk/break-check) | `sh "$VERWALTER_ROOT/scripts/api-check.sh"` (below) | `major`, `minor` |
 
-break-check compares behaviour, not types: it restores the files that
-match `--pattern` from the newest release tag that matches `--tagPattern`
-and runs `--testCommand` against the current source. A restored test that
-fails is a break. Its baseline is a release tag, not the merge base, so a
-break on `main` that is not released counts against each later PR. The
-tag pattern is a regular expression, so `@` after the package name keeps
-`@play/core@` from matching `@play/core-extra@`.
-When the baseline release has no public tests yet, break-check exits 2 and
-`|| echo major` would claim a break. Skip it in that case:
+break-check (`@clerk/break-check`) compares types, not behaviour: it
+snapshots the built declarations of every entry in `exports` and compares
+two snapshots. It has no option that takes a git revision, so a script
+builds the base of the PR in a worktree first:
 
 ```sh
-git ls-tree -r --name-only "$VERWALTER_BASELINE_TAG" -- tests/public | grep -q . || exit 0
+#!/bin/sh
+# Prints the kind of change between the base of the PR and the working tree.
+set -e
+base=$(git merge-base "origin/${GITHUB_BASE_REF:-main}" HEAD)
+tmp=$(mktemp -d)
+old="$tmp/base/$(git rev-parse --show-prefix)"
+{
+  git worktree add --detach "$tmp/base" "$base"
+  # The first PR with break-check has no config on the base yet.
+  [ -f "$old/break-check.config.json" ] || cp break-check.config.json "$old"
+  (cd "$old" && pnpm install --frozen-lockfile && pnpm build && npx @clerk/break-check snapshot --output "$tmp/baseline")
+  pnpm build
+  npx @clerk/break-check detect --baseline "$tmp/baseline" --json-output "$tmp/report.json"
+  git worktree remove --force "$tmp/base"
+} 1>&2
+node -p "JSON.parse(fs.readFileSync('$tmp/report.json', 'utf8')).packages.map((p) => p.recommendedVersionBump).find((b) => b === 'major' || b === 'minor') ?? ''"
 ```
+
+The package needs a `break-check.config.json` next to its `package.json`.
+`checkVersionBump` is off, because the version does not change in a PR:
+
+```json
+{
+  "packages": ["."],
+  "checkVersionBump": false
+}
+```
+
+break-check needs Node.js 22.13 or newer. It reports each changed
+parameter, property or return type as breaking, also a wider one. List a
+change that you verified as safe under `acknowledgedChanges` in the config.
 
 The tool must be on the runner before the action runs. The checkout needs
 the full history, for the merge base and the tags:
