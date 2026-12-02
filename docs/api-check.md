@@ -74,9 +74,10 @@ old="$tmp/base/$(git rev-parse --show-prefix)"
   git worktree add --detach "$tmp/base" "$base"
   # The first PR with break-check has no config on the base yet.
   [ -f "$old/break-check.config.json" ] || cp break-check.config.json "$old"
-  (cd "$old" && pnpm install --frozen-lockfile && pnpm build && npx @clerk/break-check snapshot --output "$tmp/baseline")
+  (cd "$old" && pnpm install --frozen-lockfile && pnpm build && npx -y @clerk/break-check snapshot --output "$tmp/baseline")
+  pnpm install --frozen-lockfile
   pnpm build
-  npx @clerk/break-check detect --baseline "$tmp/baseline" --json-output "$tmp/report.json"
+  npx -y @clerk/break-check detect --baseline "$tmp/baseline" --json-output "$tmp/report.json"
   git worktree remove --force "$tmp/base"
 } 1>&2
 node -p "JSON.parse(fs.readFileSync('$tmp/report.json', 'utf8')).packages.map((p) => p.recommendedVersionBump).find((b) => b === 'major' || b === 'minor') ?? ''"
