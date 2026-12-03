@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.33.1
+
+### Patch Changes
+
+- Bump anyhow from 1.0.104 to 1.0.105 - [#158](https://github.com/livekit/verwalter/pull/158) ([@dependabot[bot]](https://github.com/dependabot[bot]))
+- Bump clap from 4.6.7 to 4.6.10 - [#157](https://github.com/livekit/verwalter/pull/157) ([@dependabot[bot]](https://github.com/dependabot[bot]))
+- Bump regex from 1.13.1 to 1.13.2 - [#154](https://github.com/livekit/verwalter/pull/154) ([@dependabot[bot]](https://github.com/dependabot[bot]))
+- Bump rust-toolchain from 1.99.1 to 1.100.1 - [#151](https://github.com/livekit/verwalter/pull/151) ([@dependabot[bot]](https://github.com/dependabot[bot]))
+- Add opt-in internal tracing enabled through `VERWALTER_LOG` - [#141](https://github.com/livekit/verwalter/pull/141) ([@ladvoc](https://github.com/ladvoc))
+
 ## 0.33.0
 
 ### Minor Changes
