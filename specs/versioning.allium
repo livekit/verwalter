@@ -233,7 +233,8 @@ entity Package {
 
     -- A package left at a pre-release has its promotion pending, with or
     -- without changesets: an rc is never the last word.
-    has_pending_bump: pending_changesets.any(c => c.unreleased_for(this.name)) or version.is_prerelease
+    pending_dependency_updates: DependencyUpdate with repository = this.repository where unreleased_for(this)
+    has_pending_bump: pending_changesets.any(c => c.unreleased_for(this.name)) or pending_dependency_updates.count > 0 or version.is_prerelease
     -- Nothing published yet: a registry with trusted publishing needs the
     -- first upload done by hand, so the release PR and the handoff say so.
     -- A registry with a package-level lookup answers; without one (none,
@@ -263,6 +264,27 @@ entity Changeset {
         pending -> consumed
         terminal: consumed
     }
+}
+
+-- A commit on the base branch by one of config.check.dependency_bots
+-- (its git author name) that changes the runtime dependencies in the
+-- manifests of packages, read from local git, with no GitHub call.
+-- Runtime dependencies are the sections internal_dependencies reads; a
+-- Cargo dependency with workspace = true takes its requirement from the
+-- root Cargo.toml. A change to dev dependencies or a lock file alone is
+-- none. It has no file. It is a patch bump for each package it changes,
+-- until the tag of that package's last stable version contains the
+-- commit. A package without that tag (release mode none, or a release PR
+-- merged and not tagged yet) has none pending. The changelog lists them
+-- under one "Updated dependencies" line, a sub-line per subject, with the
+-- in-repo dependencies.
+entity DependencyUpdate {
+    repository: Repository
+    commit: String
+    subject: String
+    packages: Set<Package>
+
+    unreleased_for(package): package in packages and not tag_contains(package.last_stable_tag, commit)
 }
 
 -- The result of checking one contributor PR for changeset coverage.
@@ -412,9 +434,11 @@ config {
     -- is one of them without being listed. Lock files of other formats
     -- are not: an entry of the same name there can be another package.
     workspace: { members: Set<String> = {}, exclude: Set<String> = {}, pin_files: Set<String> = {} }
-    -- Contributor PRs. A PR carrying exempt_label needs no changeset. api
-    -- is the default api_command, overridden per package.
-    check: { exempt_label: String = "internal", api: String? }
+    -- Contributor PRs. A PR carrying exempt_label, or opened by one of
+    -- dependency_bots, needs no changeset; a bot commit that changes
+    -- runtime dependencies is a DependencyUpdate. api is the default
+    -- api_command, overridden per package.
+    check: { exempt_label: String = "internal", dependency_bots: Set<String> = {"renovate[bot]", "dependabot[bot]"}, api: String? }
     -- What a release changes. files and changelog are the defaults for
     -- Package.versioned_files and changelog_file.
     -- fixed: groups of packages that always release at one shared
@@ -499,7 +523,7 @@ rule ChangesetCheckOnContributorPullRequest {
         if starts_with(pr.head_branch, config.release.branch_prefix):
             ChangesetCheck.created(pull_request: pr, affected_packages: affected, covered_packages: covered, status: release_pull_request)
         else:
-            if config.check.exempt_label in pr.labels:
+            if config.check.exempt_label in pr.labels or pr.author in config.check.dependency_bots:
                 ChangesetCheck.created(pull_request: pr, affected_packages: affected, covered_packages: covered, status: exempt)
             else:
                 if affected.all(p => p in covered):

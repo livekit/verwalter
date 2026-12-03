@@ -8,7 +8,14 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
-use crate::{Version, changeset::Changeset, config::Config, handler, plan::PackageState};
+use crate::{
+    Version,
+    changeset::{Bump, Changeset},
+    config::Config,
+    git, handler,
+    plan::PackageState,
+    version::BumpLevel,
+};
 
 /// The package's own `pyproject.toml` when its version is dynamic and
 /// versioning.files leaves it out: it carries no version, but its
@@ -61,6 +68,125 @@ impl Repo {
             changesets,
             warnings,
         })
+    }
+
+    /// Spec: DependencyUpdate. Each commit since the tag of a package's
+    /// last stable version by one of `[check].dependency_bots` that
+    /// changes the runtime dependencies in the package's manifests becomes
+    /// a patch changeset without a file. A package without that tag gets
+    /// none: its release mode makes no tag, or its release PR merged and
+    /// `release` has not tagged it yet. Reads only local git, so the
+    /// checkout needs the history back to the tags.
+    pub fn dependency_updates(&mut self) -> Result<()> {
+        let root = self.root.as_path();
+        // The dependencies `path` names at `rev`; a missing file names none.
+        let dependencies = |rev: &str, path: &str| {
+            let show = |path: &str| git::run(root, &["show", &format!("{rev}:{path}")]).ok();
+            let workspace = path
+                .ends_with("Cargo.toml")
+                .then(|| show("Cargo.toml"))
+                .flatten();
+            handler::runtime_dependencies(
+                path,
+                &show(path).unwrap_or_default(),
+                workspace.as_deref(),
+            )
+        };
+        let mut found: Vec<Changeset> = Vec::new();
+        for p in &self.packages {
+            let stable = if p.version.is_prerelease() {
+                crate::prerelease::released_versions(self, &p.name)?
+                    .into_iter()
+                    .filter(|v| !v.is_prerelease() && *v < p.version)
+                    .max()
+            } else {
+                Some(p.version.clone())
+            };
+            let Some(tag) = stable
+                .map(|v| self.config.tag_for(&p.name, &v))
+                .filter(|t| git::ref_exists(root, t))
+            else {
+                continue;
+            };
+            let package = &self.config.packages[&p.name];
+            let mut manifests: Vec<String> = package
+                .versioning
+                .files
+                .iter()
+                .map(|f| f.path().to_string())
+                .collect();
+            if let Some((file, _)) = dynamic_pyproject(root, package)? {
+                manifests.push(file);
+            }
+            let range = format!("{tag}..HEAD");
+            let log = git::run(
+                root,
+                &[
+                    "log",
+                    "--no-merges",
+                    "--format=%x1e%H%x1f%an%x1f%s",
+                    "--name-only",
+                    &range,
+                ],
+            )?;
+            for record in log.split('\x1e').skip(1) {
+                let mut lines = record.lines();
+                let Some([sha, author, subject]) = lines
+                    .next()
+                    .map(|l| l.splitn(3, '\x1f').collect::<Vec<_>>())
+                    .and_then(|v| <[&str; 3]>::try_from(v).ok())
+                else {
+                    continue;
+                };
+                if !self
+                    .config
+                    .check
+                    .dependency_bots
+                    .iter()
+                    .any(|b| b == author)
+                {
+                    continue;
+                }
+                let files: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
+                let parent = format!("{sha}^");
+                let changed = manifests.iter().any(|m| {
+                    let touched = files.contains(&m.as_str())
+                        || (m.ends_with("Cargo.toml") && files.contains(&"Cargo.toml"));
+                    touched && dependencies(&parent, m) != dependencies(sha, m)
+                });
+                if !changed {
+                    continue;
+                }
+                let bump = Bump {
+                    package_name: p.name.clone(),
+                    level: BumpLevel::Patch,
+                };
+                match found
+                    .iter_mut()
+                    .find(|c| c.dependency_commit.as_deref() == Some(sha))
+                {
+                    Some(c) => c.bumps.push(bump),
+                    None => found.push(Changeset {
+                        file: sha[..7].to_string(),
+                        bumps: vec![bump],
+                        // A squash merge ends the subject with ` (#<pr>)`;
+                        // the attribution links the PR.
+                        summary: subject
+                            .rsplit_once(" (#")
+                            .filter(|(_, n)| {
+                                n.strip_suffix(')')
+                                    .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+                            })
+                            .map_or(subject, |(s, _)| s)
+                            .to_string(),
+                        attribution: None,
+                        dependency_commit: Some(sha.to_string()),
+                    }),
+                }
+            }
+        }
+        self.changesets.extend(found);
+        Ok(())
     }
 
     /// The packages alone: versions and in-repo dependencies from the

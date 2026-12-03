@@ -299,6 +299,9 @@ pub struct PrDetails {
     pub head_repo: String,
     pub labels: Vec<String>,
     pub files: Vec<String>,
+    /// A bot as its git author name, `<name>[bot]`.
+    #[serde(default)]
+    pub author: String,
 }
 
 /// View one pull request.
@@ -315,11 +318,12 @@ impl Command for PrView {
             "view".into(),
             self.number.to_string(),
             "--json".into(),
-            "title,headRefName,headRepositoryOwner,headRepository,labels,files".into(),
+            "title,headRefName,headRepositoryOwner,headRepository,labels,files,author".into(),
             // Flatten API response
             "--jq".into(),
             "{title, head: .headRefName, head_owner: .headRepositoryOwner.login, \
-             head_repo: .headRepository.name, labels: [.labels[].name], files: [.files[].path]}"
+             head_repo: .headRepository.name, labels: [.labels[].name], files: [.files[].path], \
+             author: ((.author.login // \"\" | sub(\"^app/\"; \"\")) + (if .author.is_bot then \"[bot]\" else \"\" end))}"
                 .into(),
         ])
     }
@@ -666,15 +670,22 @@ pub const MARKER: &str = "<!-- verwalter release -->";
 pub fn attribute(repo: &mut Repo, gh: &dyn Client) {
     let root = repo.root.clone();
     for c in &mut repo.changesets {
-        let Some(sha) = git::added_in(
-            &root,
-            "HEAD",
-            &format!("{}/{}", crate::repo::CHANGESET_DIR, c.file),
-        ) else {
+        let sha = match &c.dependency_commit {
+            Some(sha) => Some(sha.clone()),
+            None => git::added_in(
+                &root,
+                "HEAD",
+                &format!("{}/{}", crate::repo::CHANGESET_DIR, c.file),
+            ),
+        };
+        let Some(sha) = sha else {
             continue;
         };
+        // The author of a dependency update is the bot.
+        let bot = c.dependency_commit.is_some();
         let user = |login: Option<String>| {
             login
+                .filter(|_| !bot)
                 .map(|l| format!(" ([@{l}](https://github.com/{l}))"))
                 .unwrap_or_default()
         };
@@ -857,11 +868,20 @@ fn body(plan: &[PlannedRelease], repo: &Repo) -> String {
             ""
         };
         out.push_str(&section(release, repo, plan, note));
-        if !release.changesets.is_empty() {
+        // A dependency update is linked in the entry; it has no file.
+        let files: Vec<&String> = release
+            .changesets
+            .iter()
+            .filter(|f| {
+                repo.changesets
+                    .iter()
+                    .any(|c| &c.file == *f && c.dependency_commit.is_none())
+            })
+            .collect();
+        if !files.is_empty() {
             out.push_str(&format!(
                 "\nChangesets: {}\n",
-                release
-                    .changesets
+                files
                     .iter()
                     .map(|c| format!("`{c}`"))
                     .collect::<Vec<_>>()

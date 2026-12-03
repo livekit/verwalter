@@ -193,7 +193,9 @@ pub fn render_entry(
     ] {
         let mut lines: Vec<String> = changesets
             .iter()
-            .filter(|c| c.unreleased_for(&release.package) == Some(level))
+            .filter(|c| {
+                c.dependency_commit.is_none() && c.unreleased_for(&release.package) == Some(level)
+            })
             .map(|c| bullet(&c.summary, c.attribution.as_deref()))
             .collect();
         if level == release.level
@@ -215,14 +217,32 @@ pub fn render_entry(
                 release.from
             ));
         }
-        if level == BumpLevel::Patch && !release.bumped_dependencies.is_empty() {
-            let deps: Vec<String> = release
+        if level == BumpLevel::Patch {
+            let internal: Vec<String> = release
                 .bumped_dependencies
                 .iter()
                 .filter_map(|d| plan.iter().find(|r| &r.package == d))
                 .map(|r| format!("{}@{}", r.package, r.to))
                 .collect();
-            lines.push(format!("- Updated dependencies: {}", deps.join(", ")));
+            // Spec: DependencyUpdate. The PRs of a dependency bot share one
+            // line, a sub-line per PR, with the in-repo dependencies.
+            let external: Vec<String> = changesets
+                .iter()
+                .filter(|c| {
+                    c.dependency_commit.is_some() && c.unreleased_for(&release.package).is_some()
+                })
+                .map(|c| bullet(&c.summary, c.attribution.as_deref()))
+                .collect();
+            if !external.is_empty() {
+                let sub: Vec<String> = external
+                    .into_iter()
+                    .chain(internal.iter().map(|d| format!("- {d}")))
+                    .map(|l| format!("  {l}"))
+                    .collect();
+                lines.push(format!("- Updated dependencies\n{}", sub.join("\n")));
+            } else if !internal.is_empty() {
+                lines.push(format!("- Updated dependencies: {}", internal.join(", ")));
+            }
         }
         if !lines.is_empty() {
             out.push_str(&format!("\n### {title}\n\n{}\n", lines.join("\n")));

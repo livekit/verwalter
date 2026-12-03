@@ -21,6 +21,9 @@ pub struct Changeset {
     /// the file, in the livekit changesets-changelog-github form:
     /// `- [#12](pr url) ([@user](profile url))`. Set by github::attribute.
     pub attribution: Option<String>,
+    /// A dependency update commit, not a file: `file` is its short hash,
+    /// the summary its subject (Repo::dependency_updates).
+    pub dependency_commit: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,6 +79,7 @@ impl Changeset {
             bumps,
             summary: body.trim().to_string(),
             attribution: None,
+            dependency_commit: None,
         })
     }
 
