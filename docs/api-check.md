@@ -80,7 +80,7 @@ the full history, for the merge base and the tags:
   with:
     fetch-depth: 0
 - uses: taiki-e/install-action@cargo-semver-checks
-- uses: livekit/verwalter@v0.33.0
+- uses: livekit/verwalter@v0.33.1
   with:
     command: check
 ```
