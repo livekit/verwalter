@@ -6,10 +6,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use knope_versioning::{
     Action, GoVersioning, Package, VersionedFile, VersionedFileConfig, package::Name,
-    release_notes::ReleaseNotes, versioned_file::cargo,
+    release_notes::ReleaseNotes,
 };
 use relative_path::RelativePathBuf;
-use toml_edit::DocumentMut;
+use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::Version;
 
@@ -639,6 +639,34 @@ pub fn uv_lock_projects(content: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether a Cargo manifest names `name` in any dependency table that cargo
+/// resolves on publish: `[dependencies]`, `[dev-dependencies]` and
+/// `[build-dependencies]`, their `[target.<cfg>.*]` forms, and
+/// `[workspace.dependencies]`. `contains_dependency` from
+/// knope-versioning misses the build and target-specific tables, which
+/// orders a crate before a dependency it declares only for some targets.
+fn cargo_contains_dependency(doc: &DocumentMut, name: &str) -> bool {
+    const SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let declares = |table: &dyn TableLike| {
+        SECTIONS
+            .iter()
+            .any(|section| table.get(section).and_then(|deps| deps.get(name)).is_some())
+    };
+    let in_target = doc
+        .get("target")
+        .and_then(Item::as_table_like)
+        .is_some_and(|targets| {
+            targets
+                .iter()
+                .any(|(_, target)| target.as_table_like().is_some_and(declares))
+        });
+    let in_workspace = doc
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies")?.get(name))
+        .is_some();
+    declares(doc.as_table()) || in_target || in_workspace
+}
+
 /// Spec: internal_dependencies. Which of `candidates` (the other package
 /// names in the repo, module paths for go.mod) this manifest depends on.
 /// Only runtime dependencies count: a devDependency (package.json) does
@@ -654,7 +682,7 @@ pub fn internal_dependencies(
             let doc: DocumentMut = content.parse()?;
             candidates
                 .iter()
-                .filter(|c| cargo::contains_dependency(&doc, c))
+                .filter(|c| cargo_contains_dependency(&doc, c))
                 .map(|c| c.to_string())
                 .collect()
         }
@@ -770,6 +798,36 @@ serde = "1"
         .unwrap();
         assert_one_line_changed(CARGO, &pinned);
         assert!(pinned.contains(r#"livekit-protocol = { version = "0.4.0""#));
+    }
+
+    // rust-sdks: libwebrtc needs webrtc-sys on every target but wasm32, and
+    // webrtc-sys runs webrtc-sys-build from its build script.
+    const CARGO_TARGET_AND_BUILD_DEPS: &str = r#"[package]
+name = "libwebrtc"
+version = "0.4.2"
+
+[dependencies]
+serde = "1"
+
+[build-dependencies]
+webrtc-sys-build = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+webrtc-sys = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+"#;
+
+    #[test]
+    fn cargo_target_and_build_dependencies_are_internal() {
+        let deps = internal_dependencies(
+            "libwebrtc/Cargo.toml",
+            CARGO_TARGET_AND_BUILD_DEPS,
+            &["webrtc-sys", "webrtc-sys-build", "livekit"],
+        )
+        .unwrap();
+        assert_eq!(deps, vec!["webrtc-sys", "webrtc-sys-build"]);
     }
 
     const CARGO_WORKSPACE_DEP: &str = r#"[package]
