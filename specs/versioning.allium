@@ -286,9 +286,10 @@ entity Changeset {
 -- A commit on the base branch by one of config.check.dependency_bots
 -- (its git author name) that changes the runtime dependencies in the
 -- manifests of packages, read from local git, with no GitHub call.
--- Runtime dependencies are the sections internal_dependencies reads; a
--- Cargo dependency with workspace = true takes its requirement from the
--- root Cargo.toml. A change to dev dependencies or a lock file alone is
+-- Runtime dependencies are Cargo's dependencies and build-dependencies
+-- (also per target), and the sections internal_dependencies reads for
+-- the other manifests; a Cargo dependency with workspace = true takes its
+-- requirement from the root Cargo.toml. A change to dev dependencies or a lock file alone is
 -- none. It has no file. It is a patch bump for each package it changes,
 -- until the tag of that package's last stable version contains the
 -- commit. A package without that tag (release mode none, or a release PR

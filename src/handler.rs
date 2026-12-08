@@ -6,10 +6,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use knope_versioning::{
     Action, GoVersioning, Package, VersionedFile, VersionedFileConfig, package::Name,
-    release_notes::ReleaseNotes, versioned_file::cargo,
+    release_notes::ReleaseNotes,
 };
 use relative_path::RelativePathBuf;
-use toml_edit::DocumentMut;
+use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::Version;
 
@@ -641,8 +641,9 @@ pub fn uv_lock_projects(content: &str) -> Vec<String> {
 
 /// Spec: DependencyUpdate. The runtime dependencies this manifest names,
 /// by name, each with its requirement, to compare between two commits:
-/// the sections internal_dependencies reads, and the target-specific
-/// ones of Cargo.toml. A Cargo dependency with `workspace = true` takes
+/// `[dependencies]` and `[build-dependencies]` of Cargo.toml with their
+/// `[target.<cfg>.*]` forms, and the sections internal_dependencies reads
+/// for the other manifests. A Cargo dependency with `workspace = true` takes
 /// its requirement from `workspace`, the root Cargo.toml. Each
 /// requirement starts with its version where the manifest has one, for
 /// [`requirement_version`]. Empty for a file that is no manifest or does
@@ -665,16 +666,17 @@ pub fn runtime_dependencies(
                     .unwrap_or_default()
                     .to_string()
             };
-            let mut tables: Vec<&toml::Table> = doc
-                .get("dependencies")
-                .and_then(|d| d.as_table())
-                .into_iter()
+            // Build dependencies too: a consumer's build runs the build script.
+            const SECTIONS: [&str; 2] = ["dependencies", "build-dependencies"];
+            let mut tables: Vec<&toml::Table> = SECTIONS
+                .iter()
+                .filter_map(|s| doc.get(*s)?.as_table())
                 .collect();
             if let Some(targets) = doc.get("target").and_then(|t| t.as_table()) {
                 tables.extend(
                     targets
                         .values()
-                        .filter_map(|t| t.get("dependencies")?.as_table()),
+                        .flat_map(|t| SECTIONS.iter().filter_map(move |s| t.get(*s)?.as_table())),
                 );
             }
             tables
@@ -745,6 +747,34 @@ pub fn requirement_version(requirement: &str) -> Option<&str> {
         .map(|m| m.as_str())
 }
 
+/// Whether a Cargo manifest names `name` in any dependency table that cargo
+/// resolves on publish: `[dependencies]`, `[dev-dependencies]` and
+/// `[build-dependencies]`, their `[target.<cfg>.*]` forms, and
+/// `[workspace.dependencies]`. `contains_dependency` from
+/// knope-versioning misses the build and target-specific tables, which
+/// orders a crate before a dependency it declares only for some targets.
+fn cargo_contains_dependency(doc: &DocumentMut, name: &str) -> bool {
+    const SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let declares = |table: &dyn TableLike| {
+        SECTIONS
+            .iter()
+            .any(|section| table.get(section).and_then(|deps| deps.get(name)).is_some())
+    };
+    let in_target = doc
+        .get("target")
+        .and_then(Item::as_table_like)
+        .is_some_and(|targets| {
+            targets
+                .iter()
+                .any(|(_, target)| target.as_table_like().is_some_and(declares))
+        });
+    let in_workspace = doc
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies")?.get(name))
+        .is_some();
+    declares(doc.as_table()) || in_target || in_workspace
+}
+
 /// Spec: internal_dependencies. Which of `candidates` (the other package
 /// names in the repo, module paths for go.mod) this manifest depends on.
 /// Only runtime dependencies count: a devDependency (package.json) does
@@ -760,7 +790,7 @@ pub fn internal_dependencies(
             let doc: DocumentMut = content.parse()?;
             candidates
                 .iter()
-                .filter(|c| cargo::contains_dependency(&doc, c))
+                .filter(|c| cargo_contains_dependency(&doc, c))
                 .map(|c| c.to_string())
                 .collect()
         }
@@ -837,6 +867,19 @@ mod tests {
         );
         let go = |v: &str| format!("module x\n\nrequire github.com/pion/webrtc/v4 {v}\n");
         assert_ne!(deps("go.mod", &go("v4.1.0")), deps("go.mod", &go("v4.1.1")));
+        let cargo = |dev: &str, build: &str| {
+            format!(
+                "[package]\nname = \"x\"\n\n[dev-dependencies]\nmockall = \"{dev}\"\n\n[target.'cfg(unix)'.build-dependencies]\ncc = \"{build}\"\n"
+            )
+        };
+        assert_eq!(
+            deps("Cargo.toml", &cargo("0.13", "1.2")),
+            deps("Cargo.toml", &cargo("0.14", "1.2"))
+        );
+        assert_ne!(
+            deps("Cargo.toml", &cargo("0.13", "1.2")),
+            deps("Cargo.toml", &cargo("0.13", "1.3"))
+        );
         assert!(deps("pubspec.yaml", "dependencies:\n  a: 1\n").is_empty());
         let versions: Vec<Option<&str>> = [
             "^6.2.17",
@@ -917,6 +960,36 @@ serde = "1"
         .unwrap();
         assert_one_line_changed(CARGO, &pinned);
         assert!(pinned.contains(r#"livekit-protocol = { version = "0.4.0""#));
+    }
+
+    // rust-sdks: libwebrtc needs webrtc-sys on every target but wasm32, and
+    // webrtc-sys runs webrtc-sys-build from its build script.
+    const CARGO_TARGET_AND_BUILD_DEPS: &str = r#"[package]
+name = "libwebrtc"
+version = "0.4.2"
+
+[dependencies]
+serde = "1"
+
+[build-dependencies]
+webrtc-sys-build = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+webrtc-sys = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+"#;
+
+    #[test]
+    fn cargo_target_and_build_dependencies_are_internal() {
+        let deps = internal_dependencies(
+            "libwebrtc/Cargo.toml",
+            CARGO_TARGET_AND_BUILD_DEPS,
+            &["webrtc-sys", "webrtc-sys-build", "livekit"],
+        )
+        .unwrap();
+        assert_eq!(deps, vec!["webrtc-sys", "webrtc-sys-build"]);
     }
 
     const CARGO_WORKSPACE_DEP: &str = r#"[package]

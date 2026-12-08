@@ -1,7 +1,7 @@
 # The GitHub Action
 
 ```yaml
-- uses: livekit/verwalter@v0.33.0
+- uses: livekit/verwalter@v0.33.1
   with:
     command: pr        # check | changeset | plan | pr | gate | release | publish | pre-release | status
     app-client-id: ${{ secrets.VERWALTER_RELEASE_CLIENT_ID }}
@@ -120,7 +120,7 @@ Runtime dependencies are these sections:
 
 | Manifest | Sections |
 |---|---|
-| `Cargo.toml` | `[dependencies]` and `[target.*.dependencies]`. With `workspace = true`, the entry in `[workspace.dependencies]` of the root `Cargo.toml` |
+| `Cargo.toml` | `[dependencies]` and `[build-dependencies]`, also under `[target.*]`. With `workspace = true`, the entry in `[workspace.dependencies]` of the root `Cargo.toml` |
 | `package.json` | `dependencies`, `peerDependencies`, `optionalDependencies` |
 | `pyproject.toml` | `[project] dependencies` and `[project.optional-dependencies]` |
 | `go.mod` | every `require` |
