@@ -97,6 +97,44 @@ Repository settings the workflows need:
 - "Automatically delete head branches" is fine. The next push regenerates
   the release branch.
 
+## Dependency bot PRs
+
+PRs that Renovate or Dependabot open need no changeset (config:
+`[check].dependency_bots`, by git author name, default `renovate[bot]` and
+`dependabot[bot]`). The bots need no setup: no label and no commit prefix.
+
+When such a PR merges, verwalter compares the runtime dependencies in each
+package's manifest before and after its commit. Each package with a change
+gets a patch release. The changelog lists the changed dependencies in one
+line, each at its newest version, sorted by name:
+
+```markdown
+- Updated dependencies: livekit-protocol@0.4.0
+- Updated external dependencies: serde@1.0.2, tokio@1.1.0
+```
+
+The version is the first version number in the new requirement, so `^6.2.17`
+gives `jose@6.2.17`.
+
+Runtime dependencies are these sections:
+
+| Manifest | Sections |
+|---|---|
+| `Cargo.toml` | `[dependencies]` and `[build-dependencies]`, also under `[target.*]`. With `workspace = true`, the entry in `[workspace.dependencies]` of the root `Cargo.toml` |
+| `package.json` | `dependencies`, `peerDependencies`, `optionalDependencies` |
+| `pyproject.toml` | `[project] dependencies` and `[project.optional-dependencies]` |
+| `go.mod` | every `require` |
+
+An update of dev dependencies, CI or a lock file alone releases nothing.
+verwalter cannot read dependencies from other manifests, such as
+`pubspec.yaml`, Gradle files or `Package.swift`. A bot update there needs
+a changeset.
+
+verwalter reads these commits from local git, from the tag of the last
+stable version of each package to `HEAD`. Thus, `release-pr.yml` needs
+`fetch-depth: 0`. A package without that tag, for example with
+`release.mode = "none"`, gets no release from these commits.
+
 ## A GitHub App token
 
 GitHub starts no workflows for pushes, tags, PRs and releases made with

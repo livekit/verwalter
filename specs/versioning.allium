@@ -5,9 +5,12 @@
 --   for single packages and monorepos.
 -- Includes: Changeset files, changeset checks on contributor PRs,
 --   version bumping, dependent propagation, one release PR,
---   changelogs, git tags, GitHub releases (published or draft).
+--   changelogs, git tags, GitHub releases (published or draft), the
+--   release gate for workflows, and the run of each package's publish
+--   command: order, registry checks and the stop.
 -- Excludes:
---   - Publishing to registries (npm, crates.io, PyPI): the repo workflow does this
+--   - Registry credentials and the build before a publish (npm, crates.io,
+--     PyPI): the repo workflow does this
 --   - Building release assets: the repo workflow does this, then attaches them
 --   - Conventional commit parsing
 -- Dependencies: Pull requests, tags and releases live in GitHub (external).
@@ -224,6 +227,19 @@ entity Package {
     -- prints the lowest change kind it can prove the diff needs (major,
     -- minor or patch), or nothing when it cannot tell.
     api_command: String?
+    -- The shell command that tries the publish of this package on a
+    -- release PR, without an upload: the package's own
+    -- check.publish_dry_run, else config.check.publish_dry_run. `true`
+    -- takes the built-in dry run of the registry (cargo publish
+    -- --dry-run, npm or pnpm publish --dry-run, dart pub publish
+    -- --dry-run). A command in config.check applies to the packages on
+    -- the default registry; the others take the built-in. pypi, custom,
+    -- goproxy and none have no built-in: the release workflow builds
+    -- what they upload. `false`, or nothing set, is none.
+    dry_run_command: String?
+    -- True when the package itself sets registry none and has no publish
+    -- command: it is released on GitHub only.
+    github_only: Boolean
 
     changesets: Changeset with repository = this.repository
     pending_changesets: changesets where status = pending
@@ -233,7 +249,9 @@ entity Package {
 
     -- A package left at a pre-release has its promotion pending, with or
     -- without changesets: an rc is never the last word.
-    has_pending_bump: pending_changesets.any(c => c.unreleased_for(this.name)) or version.is_prerelease
+    pending_dependency_updates: DependencyUpdate with repository = this.repository where unreleased_for(this)
+    has_pending_change: pending_changesets.any(c => c.unreleased_for(this.name)) or pending_dependency_updates.count > 0
+    has_pending_bump: has_pending_change or version.is_prerelease
     -- Nothing published yet: a registry with trusted publishing needs the
     -- first upload done by hand, so the release PR and the handoff say so.
     -- A registry with a package-level lookup answers; without one (none,
@@ -265,11 +283,35 @@ entity Changeset {
     }
 }
 
+-- A commit on the base branch by one of config.check.dependency_bots
+-- (its git author name) that changes the runtime dependencies in the
+-- manifests of packages, read from local git, with no GitHub call.
+-- Runtime dependencies are Cargo's dependencies and build-dependencies
+-- (also per target), and the sections internal_dependencies reads for
+-- the other manifests; a Cargo dependency with workspace = true takes its
+-- requirement from the root Cargo.toml. A change to dev dependencies or a lock file alone is
+-- none. It has no file. It is a patch bump for each package it changes,
+-- until the tag of that package's last stable version contains the
+-- commit. A package without that tag (release mode none, or a release PR
+-- merged and not tagged yet) has none pending. The changelog lists the
+-- changed dependencies of a package in one "Updated external
+-- dependencies" line, name@version each, at the newest version, sorted
+-- by name, after the "Updated dependencies" line of in-repo ones.
+entity DependencyUpdate {
+    repository: Repository
+    commit: String
+    subject: String
+    packages: Set<Package>
+
+    unreleased_for(package): package in packages and not tag_contains(package.last_stable_tag, commit)
+}
+
 -- The result of checking one contributor PR for changeset coverage.
 -- The contributor sees one PR comment, updated in place: the bumps the
 -- PR claims, the missing packages, a link that opens a prefilled
 -- changeset file on the PR branch, and the exemption label hint. The
 -- comment is removed when the PR is exempt or claims no bump and passes.
+-- A release PR gets the comment only for a failed publish dry run.
 -- The workflow log and the job summary show the same text. The comment
 -- is best effort: a PR from a fork has a read-only token, and the check
 -- passes or fails on its status alone.
@@ -292,8 +334,22 @@ entity ChangesetCheck {
     -- release_pull_request: the head branch carries the release prefix.
     -- A release PR consumes changesets rather than adding one.
     status: passed | failed | exempt | release_pull_request
+    -- Release PRs only: the publish dry runs that failed
+    -- (PublishDryRunOnReleasePullRequest).
+    dry_run_findings: Set<DryRunFinding>
 
     missing_packages: affected_packages where not (this in covered_packages)
+    -- A contributor PR fails by its status, a release PR by a failed
+    -- dry run; its status stays release_pull_request.
+    fails: status = failed or dry_run_findings.count > 0
+}
+
+-- One cargo run covers every crate the PR releases, so it names them all.
+-- output is the end of the command's output.
+value DryRunFinding {
+    packages: Set<Package>
+    command: String
+    output: String
 }
 
 -- A tool answers with a kind of change, a changeset names the digit that
@@ -412,9 +468,13 @@ config {
     -- is one of them without being listed. Lock files of other formats
     -- are not: an entry of the same name there can be another package.
     workspace: { members: Set<String> = {}, exclude: Set<String> = {}, pin_files: Set<String> = {} }
-    -- Contributor PRs. A PR carrying exempt_label needs no changeset. api
-    -- is the default api_command, overridden per package.
-    check: { exempt_label: String = "internal", api: String? }
+    -- Contributor PRs. A PR carrying exempt_label, or opened by one of
+    -- dependency_bots, needs no changeset; a bot commit that changes
+    -- runtime dependencies is a DependencyUpdate. api is the default
+    -- api_command, overridden per package. publish_dry_run is the
+    -- default dry_run_command: `true` for the built-in of each registry,
+    -- or a command. Unset: off.
+    check: { exempt_label: String = "internal", dependency_bots: Set<String> = {"renovate[bot]", "dependabot[bot]"}, api: String?, publish_dry_run: String? }
     -- What a release changes. files and changelog are the defaults for
     -- Package.versioned_files and changelog_file.
     -- fixed: groups of packages that always release at one shared
@@ -499,7 +559,7 @@ rule ChangesetCheckOnContributorPullRequest {
         if starts_with(pr.head_branch, config.release.branch_prefix):
             ChangesetCheck.created(pull_request: pr, affected_packages: affected, covered_packages: covered, status: release_pull_request)
         else:
-            if config.check.exempt_label in pr.labels:
+            if config.check.exempt_label in pr.labels or pr.author in config.check.dependency_bots:
                 ChangesetCheck.created(pull_request: pr, affected_packages: affected, covered_packages: covered, status: exempt)
             else:
                 if affected.all(p => p in covered):
@@ -513,7 +573,7 @@ rule ChangesetCheckOnContributorPullRequest {
 -- command is the oracle: its answer, translated to a digit for the
 -- package's version, must not exceed the claimed level. A finding fails
 -- the check, and the comment names the level to use. An exempt PR or a
--- release PR runs no command. The command runs in the package's path
+-- release PR runs no API command. The command runs in the package's path
 -- with the claimed level and the baseline tag (the tag of the current
 -- version) in its environment. run_api_command returns the outcome,
 -- the kind of change when answered, and the output. The outcome is
@@ -535,6 +595,25 @@ rule ApiCheckOnCoveredPackages {
                     check.api_findings.add(ApiFinding(package: p, claimed_level: claimed, required_level: required_level(p.version, answer.kind), output: answer.output))
         if check.api_findings != {}:
             check.status = failed
+}
+
+-- A release PR fails before the version reaches the base branch when a
+-- publish command would reject it. The dry run runs for every package
+-- the merge releases: release_mode is not none and the current version
+-- has no tag yet. It runs in the package's path. The built-in cargo dry
+-- runs go into one run from the root with a --package per crate, so a
+-- crate can depend on a version that the same release publishes first;
+-- a failure of that run is one finding that names every crate.
+-- run_dry_run_command returns whether the command passed, and its output.
+rule PublishDryRunOnReleasePullRequest {
+    when: check: ChangesetCheck.created
+    requires: check.status = release_pull_request
+    let released = filter(Packages, p => p.repository = check.pull_request.repository and p.release_mode != none and p.dry_run_command != null and not GitTags.any(t => t.package = p and t.version = p.version))
+    ensures:
+        for p in released:
+            let run = run_dry_run_command(p.dry_run_command, p.version)
+            if not run.passed:
+                check.dry_run_findings.add(DryRunFinding(packages: {p}, command: p.dry_run_command, output: run.output))
 }
 
 -- Release PR lifecycle
@@ -598,8 +677,9 @@ rule CloseReleasePullRequestWithNothingPending {
 
 -- One rc PR, apart from the release PR, on one branch named after the
 -- target branch like the release PR: <prefix><target>-rc. The rc
--- carries every package with a pending changeset and the fixed groups
--- they are in. Nothing is chosen by hand: the changesets say what is in
+-- carries every package with a pending changeset or dependency update
+-- and the fixed groups they are in. A package that is only left at a
+-- pre-release, with nothing pending, is not carried for itself. Nothing is chosen by hand: the changesets say what is in
 -- flight, and each group moves by the highest level its changesets
 -- name, from its highest version, past every rc a member has tagged.
 -- The pins among the carried packages move to the rc versions, so a
@@ -610,7 +690,7 @@ rule CloseReleasePullRequestWithNothingPending {
 -- their changelogs.
 rule MaintainerRequestsPreRelease {
     when: MaintainerRequestsPreRelease(maintainer, repository, target_branch)
-    let carried = filter(Packages, p => p.repository = repository and p.has_pending_bump).flat_map(p => fixed_group_of(p, config.versioning.fixed))
+    let carried = filter(Packages, p => p.repository = repository and p.has_pending_change).flat_map(p => fixed_group_of(p, config.versioning.fixed))
     requires: not carried.empty
     ensures:
         ReleasePullRequest.created(
@@ -896,6 +976,8 @@ surface ContributorPullRequestCheck {
         check.also_bumped
         check.missing_packages when check.status = failed
         check.api_findings when check.status = failed
+        check.dry_run_findings when check.status = release_pull_request
+        check.fails
         create_changeset_link(check.pull_request, check.missing_packages) when check.status = failed
 }
 
@@ -916,7 +998,7 @@ surface PreReleaseRequest {
     context repository: Repository
 
     exposes:
-        repository.packages where has_pending_bump
+        repository.packages where has_pending_change
 
     provides:
         MaintainerRequestsPreRelease(maintainer, repository, target_branch)
@@ -980,8 +1062,8 @@ surface WorkflowReleaseGate {
 -- same way.
 rule WorkflowPublishesInDependencyOrder {
     when: WorkflowRunsPublish(workflow, repository, releases?, allow_changed_source)
-    let candidates = filter(Packages, p => p.repository = repository and p.release_mode != none and GitTags.any(t => t.package = p and t.version = p.version) and (releases = none or p in releases))
-    requires: candidates.all(p => p.publish_command != null or p.in_workspace_publish)
+    let candidates = filter(Packages, p => p.repository = repository and p.release_mode != none and GitTags.any(t => t.package = p and t.version = p.version) and (releases = none or p in releases) and not p.github_only)
+    requires: candidates.all(p => p.publish_command != null or p.in_workspace_publish or p.registry = goproxy)
     ensures:
         for p in candidates:
             -- A version the registry has is skipped before the command runs.

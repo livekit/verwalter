@@ -178,8 +178,9 @@ pub fn apply(
 }
 
 /// changesets-github style: a heading per version, a section per bump
-/// level, one line per changeset, and an "Updated dependencies" line for
-/// bumps the tool added itself.
+/// level, one line per changeset, an "Updated dependencies" line for
+/// bumps the tool added itself, and an "Updated external dependencies"
+/// line for dependency bot updates.
 pub fn render_entry(
     release: &PlannedRelease,
     changesets: &[Changeset],
@@ -193,7 +194,9 @@ pub fn render_entry(
     ] {
         let mut lines: Vec<String> = changesets
             .iter()
-            .filter(|c| c.unreleased_for(&release.package) == Some(level))
+            .filter(|c| {
+                !c.external_dependencies && c.unreleased_for(&release.package) == Some(level)
+            })
             .map(|c| bullet(&c.summary, c.attribution.as_deref()))
             .collect();
         if level == release.level
@@ -223,6 +226,14 @@ pub fn render_entry(
                 .map(|r| format!("{}@{}", r.package, r.to))
                 .collect();
             lines.push(format!("- Updated dependencies: {}", deps.join(", ")));
+        }
+        // Spec: DependencyUpdate.
+        if level == BumpLevel::Patch
+            && let Some(c) = changesets
+                .iter()
+                .find(|c| c.external_dependencies && c.unreleased_for(&release.package).is_some())
+        {
+            lines.push(format!("- Updated external dependencies: {}", c.summary));
         }
         if !lines.is_empty() {
             out.push_str(&format!("\n### {title}\n\n{}\n", lines.join("\n")));
