@@ -70,13 +70,14 @@ impl Repo {
         })
     }
 
-    /// Spec: DependencyUpdate. Each commit since the tag of a package's
-    /// last stable version by one of `[check].dependency_bots` that
-    /// changes the runtime dependencies in the package's manifests becomes
-    /// a patch changeset without a file. A package without that tag gets
-    /// none: its release mode makes no tag, or its release PR merged and
-    /// `release` has not tagged it yet. Reads only local git, so the
-    /// checkout needs the history back to the tags.
+    /// Spec: DependencyUpdate. The commits since the tag of a package's
+    /// last stable version by one of `[check].dependency_bots` that change
+    /// the runtime dependencies in the package's manifests become one patch
+    /// changeset without a file, with the summary `name@version, ...`: each
+    /// dependency they change, at its newest version, sorted by name. A
+    /// package without that tag gets none: its release mode makes no tag,
+    /// or its release PR merged and `release` has not tagged it yet. Reads
+    /// only local git, so the checkout needs the history back to the tags.
     pub fn dependency_updates(&mut self) -> Result<()> {
         let root = self.root.as_path();
         // The dependencies `path` names at `rev`; a missing file names none.
@@ -119,23 +120,22 @@ impl Repo {
                 manifests.push(file);
             }
             let range = format!("{tag}..HEAD");
+            // Newest first, so the first version seen of a dependency wins.
             let log = git::run(
                 root,
                 &[
                     "log",
                     "--no-merges",
-                    "--format=%x1e%H%x1f%an%x1f%s",
+                    "--format=%x1e%H%x1f%an",
                     "--name-only",
                     &range,
                 ],
             )?;
+            let mut updated = std::collections::BTreeMap::<String, String>::new();
+            let mut changed = false;
             for record in log.split('\x1e').skip(1) {
                 let mut lines = record.lines();
-                let Some([sha, author, subject]) = lines
-                    .next()
-                    .map(|l| l.splitn(3, '\x1f').collect::<Vec<_>>())
-                    .and_then(|v| <[&str; 3]>::try_from(v).ok())
-                else {
+                let Some((sha, author)) = lines.next().and_then(|l| l.split_once('\x1f')) else {
                     continue;
                 };
                 if !self
@@ -149,40 +149,36 @@ impl Repo {
                 }
                 let files: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
                 let parent = format!("{sha}^");
-                let changed = manifests.iter().any(|m| {
-                    let touched = files.contains(&m.as_str())
-                        || (m.ends_with("Cargo.toml") && files.contains(&"Cargo.toml"));
-                    touched && dependencies(&parent, m) != dependencies(sha, m)
+                for m in &manifests {
+                    if !(files.contains(&m.as_str())
+                        || (m.ends_with("Cargo.toml") && files.contains(&"Cargo.toml")))
+                    {
+                        continue;
+                    }
+                    let (before, after) = (dependencies(&parent, m), dependencies(sha, m));
+                    changed |= before != after;
+                    for (name, requirement) in &after {
+                        if before.get(name) != Some(requirement) && !updated.contains_key(name) {
+                            let entry = match handler::requirement_version(requirement) {
+                                Some(v) => format!("{name}@{v}"),
+                                None => name.clone(),
+                            };
+                            updated.insert(name.clone(), entry);
+                        }
+                    }
+                }
+            }
+            if changed {
+                found.push(Changeset {
+                    file: "external dependencies".into(),
+                    bumps: vec![Bump {
+                        package_name: p.name.clone(),
+                        level: BumpLevel::Patch,
+                    }],
+                    summary: updated.into_values().collect::<Vec<_>>().join(", "),
+                    attribution: None,
+                    external_dependencies: true,
                 });
-                if !changed {
-                    continue;
-                }
-                let bump = Bump {
-                    package_name: p.name.clone(),
-                    level: BumpLevel::Patch,
-                };
-                match found
-                    .iter_mut()
-                    .find(|c| c.dependency_commit.as_deref() == Some(sha))
-                {
-                    Some(c) => c.bumps.push(bump),
-                    None => found.push(Changeset {
-                        file: sha[..7].to_string(),
-                        bumps: vec![bump],
-                        // A squash merge ends the subject with ` (#<pr>)`;
-                        // the attribution links the PR.
-                        summary: subject
-                            .rsplit_once(" (#")
-                            .filter(|(_, n)| {
-                                n.strip_suffix(')')
-                                    .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
-                            })
-                            .map_or(subject, |(s, _)| s)
-                            .to_string(),
-                        attribution: None,
-                        dependency_commit: Some(sha.to_string()),
-                    }),
-                }
             }
         }
         self.changesets.extend(found);

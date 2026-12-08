@@ -178,8 +178,9 @@ pub fn apply(
 }
 
 /// changesets-github style: a heading per version, a section per bump
-/// level, one line per changeset, and an "Updated dependencies" line for
-/// bumps the tool added itself.
+/// level, one line per changeset, an "Updated dependencies" line for
+/// bumps the tool added itself, and an "Updated external dependencies"
+/// line for dependency bot updates.
 pub fn render_entry(
     release: &PlannedRelease,
     changesets: &[Changeset],
@@ -194,7 +195,7 @@ pub fn render_entry(
         let mut lines: Vec<String> = changesets
             .iter()
             .filter(|c| {
-                c.dependency_commit.is_none() && c.unreleased_for(&release.package) == Some(level)
+                !c.external_dependencies && c.unreleased_for(&release.package) == Some(level)
             })
             .map(|c| bullet(&c.summary, c.attribution.as_deref()))
             .collect();
@@ -217,32 +218,22 @@ pub fn render_entry(
                 release.from
             ));
         }
-        if level == BumpLevel::Patch {
-            let internal: Vec<String> = release
+        if level == BumpLevel::Patch && !release.bumped_dependencies.is_empty() {
+            let deps: Vec<String> = release
                 .bumped_dependencies
                 .iter()
                 .filter_map(|d| plan.iter().find(|r| &r.package == d))
                 .map(|r| format!("{}@{}", r.package, r.to))
                 .collect();
-            // Spec: DependencyUpdate. The PRs of a dependency bot share one
-            // line, a sub-line per PR, with the in-repo dependencies.
-            let external: Vec<String> = changesets
+            lines.push(format!("- Updated dependencies: {}", deps.join(", ")));
+        }
+        // Spec: DependencyUpdate.
+        if level == BumpLevel::Patch
+            && let Some(c) = changesets
                 .iter()
-                .filter(|c| {
-                    c.dependency_commit.is_some() && c.unreleased_for(&release.package).is_some()
-                })
-                .map(|c| bullet(&c.summary, c.attribution.as_deref()))
-                .collect();
-            if !external.is_empty() {
-                let sub: Vec<String> = external
-                    .into_iter()
-                    .chain(internal.iter().map(|d| format!("- {d}")))
-                    .map(|l| format!("  {l}"))
-                    .collect();
-                lines.push(format!("- Updated dependencies\n{}", sub.join("\n")));
-            } else if !internal.is_empty() {
-                lines.push(format!("- Updated dependencies: {}", internal.join(", ")));
-            }
+                .find(|c| c.external_dependencies && c.unreleased_for(&release.package).is_some())
+        {
+            lines.push(format!("- Updated external dependencies: {}", c.summary));
         }
         if !lines.is_empty() {
             out.push_str(&format!("\n### {title}\n\n{}\n", lines.join("\n")));

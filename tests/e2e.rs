@@ -1655,6 +1655,30 @@ fn publish_runs_dependencies_first_and_blocks_dependents_of_a_failure() {
     assert!(verwalter::publish::failed(&outcomes));
     fs::remove_file(root.join("order")).unwrap();
 
+    // Spec: WorkflowPublishesInDependencyOrder. A version the registry
+    // has is `exists`, also behind a failed dependency.
+    write(
+        root,
+        "verwalter.toml",
+        &format!("{base}\n[publish]\nregistry = \"crates\"\ncommand = 'false'\n"),
+    );
+    let only_api = |url: &str| -> Result<u16> {
+        Ok(if url.contains("livekit-api") {
+            200
+        } else {
+            404
+        })
+    };
+    let outcomes =
+        verwalter::publish::run(&Repo::load(root).unwrap(), &opts, &only_api, &no_gh).unwrap();
+    let by: std::collections::BTreeMap<&str, &str> = outcomes
+        .iter()
+        .map(|o| (o.package.as_str(), o.status))
+        .collect();
+    assert_eq!(by["livekit-protocol"], "failed");
+    assert_eq!(by["livekit-api"], "exists");
+    assert_eq!(by["livekit"], "blocked");
+
     // api fails: livekit does not depend on it and still publishes.
     let repo = with_command("[ {package} != livekit-api ]");
     let outcomes = verwalter::publish::run(
@@ -2060,8 +2084,8 @@ fn changesets_are_attributed_to_their_pr_or_commit() {
 // dependencies releases it as a patch, unless it is in the tag of the
 // package's version. A workspace dependency counts for the crates that
 // inherit it. Dev dependencies, human commits and livekit, which has no
-// tag, are left out. The updates share one changelog line and have no
-// file to delete.
+// tag, are left out. The updates share one changelog line, each
+// dependency at its newest version, and have no file to delete.
 #[test]
 fn dependency_bot_commits_release_as_a_patch() {
     let r = fixture("dependency-updates");
@@ -2091,7 +2115,7 @@ fn dependency_bot_commits_release_as_a_patch() {
     );
     git(root, &["tag", "livekit-api-v0.4.3"]);
     git(root, &["tag", "livekit-protocol-v0.3.1"]);
-    let pending = commit(
+    commit(
         "dependabot[bot]",
         "livekit-api/Cargo.toml",
         &api("serde = \"1.0.2\"\n"),
@@ -2123,22 +2147,10 @@ fn dependency_bot_commits_release_as_a_patch() {
     );
     git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
 
-    let pulls = format!("repos/{{owner}}/{{repo}}/commits/{pending}/pulls");
-    let gh = MockClient(|args: &[&str]| -> Result<String> {
-        match args {
-            ["api", path, ..] if *path == pulls => Ok(
-                r#"{"number":2,"url":"https://github.com/o/r/pull/2","author":"dependabot[bot]"}"#
-                    .into(),
-            ),
-            _ => Err(anyhow!("unexpected gh call: {args:?}")),
-        }
-    });
-
     let mut repo = Repo::load(root).unwrap();
     repo.dependency_updates().unwrap();
     let files: Vec<&str> = repo.changesets.iter().map(|c| c.file.as_str()).collect();
-    assert_eq!(files.len(), 2);
-    assert_eq!(files[1], &pending[..7]);
+    assert_eq!(files, ["external dependencies"]);
     let releases = plan(
         &repo.packages,
         &repo.changesets,
@@ -2149,17 +2161,15 @@ fn dependency_bot_commits_release_as_a_patch() {
         .map(|r| format!("{} {}", r.package, r.to))
         .collect();
     assert_eq!(planned, ["livekit-api 0.4.4"]);
-    // The PR links the line; the bot is no author worth naming.
-    verwalter::github::attribute(&mut repo, &gh);
     branches::create(&repo, &releases, "origin/main").unwrap();
     assert!(
         git(root, &["show", "release/main:livekit-api/CHANGELOG.md"]).contains(
-            "## 0.4.4\n\n### Patch Changes\n\n- Updated dependencies\n  - Update Rust crate tokio to v1.1.0\n  - Bump serde from 1.0.1 to 1.0.2 - [#2](https://github.com/o/r/pull/2)\n"
+            "## 0.4.4\n\n### Patch Changes\n\n- Updated external dependencies: serde@1.0.2, tokio@1.1.0\n"
         )
     );
 
-    // With an in-repo dependency released too, both share the line, and
-    // the changeset file is deleted.
+    // With an in-repo dependency released too, each gets its line, and the
+    // changeset file is deleted.
     write(
         root,
         ".changeset/proto.md",
@@ -2178,7 +2188,7 @@ fn dependency_bot_commits_release_as_a_patch() {
     branches::create(&repo, &releases, "origin/main").unwrap();
     assert!(
         git(root, &["show", "release/main:livekit-api/CHANGELOG.md"]).contains(
-            "- Updated dependencies\n  - Update Rust crate tokio to v1.1.0\n  - Bump serde from 1.0.1 to 1.0.2\n  - livekit-protocol@0.4.0\n"
+            "- Updated dependencies: livekit-protocol@0.4.0\n- Updated external dependencies: serde@1.0.2, tokio@1.1.0\n"
         )
     );
     assert!(

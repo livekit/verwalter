@@ -105,8 +105,16 @@ PRs that Renovate or Dependabot open need no changeset (config:
 
 When such a PR merges, verwalter compares the runtime dependencies in each
 package's manifest before and after its commit. Each package with a change
-gets a patch release. The changelog lists these updates under one
-"Updated dependencies" line, with one sub-line for each commit subject.
+gets a patch release. The changelog lists the changed dependencies in one
+line, each at its newest version, sorted by name:
+
+```markdown
+- Updated dependencies: livekit-protocol@0.4.0
+- Updated external dependencies: serde@1.0.2, tokio@1.1.0
+```
+
+The version is the first version number in the new requirement, so `^6.2.17`
+gives `jose@6.2.17`.
 
 Runtime dependencies are these sections:
 

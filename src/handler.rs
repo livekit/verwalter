@@ -640,29 +640,30 @@ pub fn uv_lock_projects(content: &str) -> Vec<String> {
 }
 
 /// Spec: DependencyUpdate. The runtime dependencies this manifest names,
-/// each with its requirement, as entries to compare between two commits:
+/// by name, each with its requirement, to compare between two commits:
 /// the sections internal_dependencies reads, and the target-specific
 /// ones of Cargo.toml. A Cargo dependency with `workspace = true` takes
-/// its requirement from `workspace`, the root Cargo.toml. Empty for a
-/// file that is no manifest or does not parse.
+/// its requirement from `workspace`, the root Cargo.toml. Each
+/// requirement starts with its version where the manifest has one, for
+/// [`requirement_version`]. Empty for a file that is no manifest or does
+/// not parse.
 pub fn runtime_dependencies(
     path: &str,
     content: &str,
     workspace: Option<&str>,
-) -> std::collections::BTreeSet<String> {
+) -> std::collections::BTreeMap<String, String> {
     let file_name = path.rsplit('/').next().unwrap_or(path);
-    match file_name {
+    let found: Vec<(String, String)> = match file_name {
         "Cargo.toml" => {
             let Ok(doc) = content.parse::<toml::Table>() else {
                 return Default::default();
             };
             let workspace: Option<toml::Table> = workspace.and_then(|w| w.parse().ok());
-            let inherited = |name: &str| {
-                workspace
-                    .as_ref()
-                    .and_then(|w| w.get("workspace")?.get("dependencies")?.get(name))
-                    .map(|v| v.to_string())
+            let version = |v: &toml::Value| {
+                v.as_str()
+                    .or_else(|| v.get("version")?.as_str())
                     .unwrap_or_default()
+                    .to_string()
             };
             let mut tables: Vec<&toml::Table> = doc
                 .get("dependencies")
@@ -680,13 +681,18 @@ pub fn runtime_dependencies(
                 .iter()
                 .flat_map(|t| t.iter())
                 .map(|(name, spec)| {
-                    let from_workspace =
-                        if spec.get("workspace").and_then(|w| w.as_bool()) == Some(true) {
-                            inherited(name)
-                        } else {
-                            String::new()
-                        };
-                    format!("{name} {spec} {from_workspace}")
+                    let inherited = (spec.get("workspace").and_then(|w| w.as_bool()) == Some(true))
+                        .then(|| {
+                            workspace
+                                .as_ref()
+                                .and_then(|w| w.get("workspace")?.get("dependencies")?.get(name))
+                        })
+                        .flatten();
+                    let requirement = match inherited {
+                        Some(from) => format!("{} {from} {spec}", version(from)),
+                        None => format!("{} {spec}", version(spec)),
+                    };
+                    (name.clone(), requirement)
                 })
                 .collect()
         }
@@ -696,18 +702,47 @@ pub fn runtime_dependencies(
             };
             ["dependencies", "peerDependencies", "optionalDependencies"]
                 .iter()
-                .filter_map(|s| Some((s, json.get(s)?.as_object()?)))
-                .flat_map(|(s, deps)| deps.iter().map(move |(n, v)| format!("{s} {n} {v}")))
+                .filter_map(|s| json.get(s)?.as_object())
+                .flat_map(|deps| deps.iter())
+                .map(|(n, v)| (n.clone(), v.as_str().unwrap_or_default().to_string()))
                 .collect()
         }
-        "pyproject.toml" => pyproject_requirements(content).into_iter().collect(),
+        "pyproject.toml" => pyproject_requirements(content)
+            .into_iter()
+            .map(|r| {
+                let r = r.trim();
+                let name = requirement_name(r);
+                (name.to_string(), r[name.len()..].to_string())
+            })
+            .collect(),
         "go.mod" => go_mod_lines(content)
             .into_iter()
             .filter_map(|(_, entry)| entry)
-            .map(|(path, version)| format!("{path} {version}"))
+            .map(|(path, version)| (path.to_string(), version.to_string()))
             .collect(),
-        _ => Default::default(),
+        _ => Vec::new(),
+    };
+    // A name in two sections keeps both requirements.
+    let mut out = std::collections::BTreeMap::<String, String>::new();
+    for (name, requirement) in found {
+        let entry = out.entry(name).or_default();
+        if !entry.is_empty() {
+            entry.push_str(" | ");
+        }
+        entry.push_str(&requirement);
     }
+    out
+}
+
+/// The first version in a requirement from [`runtime_dependencies`]:
+/// `^6.2.17` gives `6.2.17`, `>=3.14.4,<4` gives `3.14.4`, `v1.55.0`
+/// stays. A Python environment marker after `;` is no version.
+pub fn requirement_version(requirement: &str) -> Option<&str> {
+    let requirement = requirement.split(';').next().unwrap_or_default();
+    regex::Regex::new(r"v?\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.]+)?")
+        .ok()?
+        .find(requirement)
+        .map(|m| m.as_str())
 }
 
 /// Spec: internal_dependencies. Which of `candidates` (the other package
@@ -803,6 +838,19 @@ mod tests {
         let go = |v: &str| format!("module x\n\nrequire github.com/pion/webrtc/v4 {v}\n");
         assert_ne!(deps("go.mod", &go("v4.1.0")), deps("go.mod", &go("v4.1.1")));
         assert!(deps("pubspec.yaml", "dependencies:\n  a: 1\n").is_empty());
+        let versions: Vec<Option<&str>> = [
+            "^6.2.17",
+            ">=3.14.4,<4",
+            "v1.55.0",
+            " ; python_version >= '3.9'",
+        ]
+        .iter()
+        .map(|r| requirement_version(r))
+        .collect();
+        assert_eq!(
+            versions,
+            [Some("6.2.17"), Some("3.14.4"), Some("v1.55.0"), None]
+        );
     }
 
     fn v(s: &str) -> Version {

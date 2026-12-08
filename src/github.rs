@@ -670,22 +670,15 @@ pub const MARKER: &str = "<!-- verwalter release -->";
 pub fn attribute(repo: &mut Repo, gh: &dyn Client) {
     let root = repo.root.clone();
     for c in &mut repo.changesets {
-        let sha = match &c.dependency_commit {
-            Some(sha) => Some(sha.clone()),
-            None => git::added_in(
-                &root,
-                "HEAD",
-                &format!("{}/{}", crate::repo::CHANGESET_DIR, c.file),
-            ),
-        };
-        let Some(sha) = sha else {
+        let Some(sha) = git::added_in(
+            &root,
+            "HEAD",
+            &format!("{}/{}", crate::repo::CHANGESET_DIR, c.file),
+        ) else {
             continue;
         };
-        // The author of a dependency update is the bot.
-        let bot = c.dependency_commit.is_some();
         let user = |login: Option<String>| {
             login
-                .filter(|_| !bot)
                 .map(|l| format!(" ([@{l}](https://github.com/{l}))"))
                 .unwrap_or_default()
         };
@@ -868,14 +861,14 @@ fn body(plan: &[PlannedRelease], repo: &Repo) -> String {
             ""
         };
         out.push_str(&section(release, repo, plan, note));
-        // A dependency update is linked in the entry; it has no file.
+        // External dependency updates have no file.
         let files: Vec<&String> = release
             .changesets
             .iter()
             .filter(|f| {
                 repo.changesets
                     .iter()
-                    .any(|c| &c.file == *f && c.dependency_commit.is_none())
+                    .any(|c| &c.file == *f && !c.external_dependencies)
             })
             .collect();
         if !files.is_empty() {
