@@ -115,7 +115,7 @@ enum Command {
         #[arg(long)]
         allow_changed_source: bool,
         /// How long to wait for the registry to show a version after its command passed: `90s`, `5m`, or `0` for no wait. npm scans a new version before it shows it
-        #[arg(long, value_name = "TIME", value_parser = duration, default_value = "5m")]
+        #[arg(long, value_name = "TIME", value_parser = duration, default_value = "15m")]
         wait: std::time::Duration,
     },
     /// Open an rc PR for every package with a pending changeset
