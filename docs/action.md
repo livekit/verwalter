@@ -126,9 +126,21 @@ Runtime dependencies are these sections:
 | `go.mod` | every `require` |
 
 An update of dev dependencies, CI or a lock file alone releases nothing.
-verwalter cannot read dependencies from other manifests, such as
-`pubspec.yaml`, Gradle files or `Package.swift`. A bot update there needs
-a changeset.
+
+verwalter reads a manifest only when it is one of the package's
+`versioning.files`, or the `pyproject.toml` of a package with a dynamic
+version. It cannot read dependencies from other manifests, such as
+`pubspec.yaml`, Gradle files or `Package.swift`. So a package gets no
+release from bot updates in these cases:
+
+- Its manifest is of another kind, for example a Flutter package.
+- Its manifest is not a versioning file, for example a Go package that
+  `version.go` versions.
+
+The bot PRs of such a package still pass the changeset check, because the
+check exempts every bot PR. To release such an update, add a changeset in
+the bot PR or in a later PR. After someone else pushes to a bot PR, the bot
+stops rebasing it.
 
 verwalter reads these commits from local git, from the tag of the last
 stable version of each package to `HEAD`. Thus, `release-pr.yml` needs
