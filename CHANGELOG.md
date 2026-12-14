@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.34.0
+
+### Minor Changes
+
+- Release dependency bot updates without a changeset: PRs by `[check].dependency_bots` (default `renovate[bot]` and `dependabot[bot]`) pass the changeset check, a merged one that changes the runtime dependencies in a package's manifest is a patch release of that package, and the changelog lists the updated dependencies in one "Updated external dependencies: serde@1.0.2, ..." line. - [#161](https://github.com/livekit/verwalter/pull/161) ([@lukasIO](https://github.com/lukasIO))
+
+### Patch Changes
+
+- `publish` waits up to 15 minutes by default for the registry to show a version (`--wait`), up from 5 minutes. - [#164](https://github.com/livekit/verwalter/pull/164) ([@lukasIO](https://github.com/lukasIO))
+
 ## 0.33.1
 
 ### Patch Changes
