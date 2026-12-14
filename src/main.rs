@@ -269,6 +269,20 @@ fn run(cli: Cli) -> Result<()> {
         return Ok(());
     }
     let mut repo = Repo::load_with_config(&root, &config_path)?;
+    // Spec: DependencyUpdate. The commands that plan a release read the
+    // dependency updates from git; a failed lookup leaves them out.
+    if matches!(
+        command,
+        Command::Plan
+            | Command::Branches { .. }
+            | Command::Pr { .. }
+            | Command::Status { .. }
+            | Command::PreRelease { .. }
+    ) && let Err(e) = repo.dependency_updates()
+    {
+        repo.warnings
+            .push(format!("dependency updates left out: {e:#}"));
+    }
     let releases = plan(
         &repo.packages,
         &repo.changesets,

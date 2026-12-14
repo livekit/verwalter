@@ -299,6 +299,9 @@ pub struct PrDetails {
     pub head_repo: String,
     pub labels: Vec<String>,
     pub files: Vec<String>,
+    /// A bot as its git author name, `<name>[bot]`.
+    #[serde(default)]
+    pub author: String,
 }
 
 /// View one pull request.
@@ -315,11 +318,12 @@ impl Command for PrView {
             "view".into(),
             self.number.to_string(),
             "--json".into(),
-            "title,headRefName,headRepositoryOwner,headRepository,labels,files".into(),
+            "title,headRefName,headRepositoryOwner,headRepository,labels,files,author".into(),
             // Flatten API response
             "--jq".into(),
             "{title, head: .headRefName, head_owner: .headRepositoryOwner.login, \
-             head_repo: .headRepository.name, labels: [.labels[].name], files: [.files[].path]}"
+             head_repo: .headRepository.name, labels: [.labels[].name], files: [.files[].path], \
+             author: ((.author.login // \"\" | sub(\"^app/\"; \"\")) + (if .author.is_bot then \"[bot]\" else \"\" end))}"
                 .into(),
         ])
     }
@@ -857,11 +861,20 @@ fn body(plan: &[PlannedRelease], repo: &Repo) -> String {
             ""
         };
         out.push_str(&section(release, repo, plan, note));
-        if !release.changesets.is_empty() {
+        // External dependency updates have no file.
+        let files: Vec<&String> = release
+            .changesets
+            .iter()
+            .filter(|f| {
+                repo.changesets
+                    .iter()
+                    .any(|c| &c.file == *f && !c.external_dependencies)
+            })
+            .collect();
+        if !files.is_empty() {
             out.push_str(&format!(
                 "\nChangesets: {}\n",
-                release
-                    .changesets
+                files
                     .iter()
                     .map(|c| format!("`{c}`"))
                     .collect::<Vec<_>>()

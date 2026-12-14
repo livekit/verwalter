@@ -85,11 +85,13 @@ impl Check {
     }
 }
 
-/// The pure part. `changed` is every file the PR touches; `changesets`
+/// The pure part. `author` is the PR's, a bot as `<name>[bot]`.
+/// `changed` is every file the PR touches; `changesets`
 /// the parsed `.changeset/*.md` files among them.
 pub fn evaluate(
     config: &Config,
     head_branch: &str,
+    author: &str,
     labels: &[String],
     changed: &[String],
     changesets: &[Changeset],
@@ -118,7 +120,9 @@ pub fn evaluate(
         .collect();
     let status = if head_branch.starts_with(&config.release.branch_prefix) {
         Status::ReleasePullRequest
-    } else if labels.iter().any(|l| l == &config.check.exempt_label) {
+    } else if labels.contains(&config.check.exempt_label)
+        || config.check.dependency_bots.iter().any(|b| b == author)
+    {
         Status::Exempt
     } else if affected.iter().all(|a| covered.contains(a)) {
         Status::Passed
@@ -439,7 +443,7 @@ pub fn write_changeset(
                 .lines()
                 .map(String::from),
         );
-        let check = evaluate(&repo.config, "", &[], &changed, &repo.changesets);
+        let check = evaluate(&repo.config, "", "", &[], &changed, &repo.changesets);
         check.missing().into_iter().map(String::from).collect()
     } else {
         for p in packages {
@@ -644,7 +648,14 @@ pub fn run(root: &Path, config: &Config, pr: u64, gh: &dyn github::Client) -> Re
             return Err(e);
         }
     };
-    let mut check = evaluate(config, &pr.head, &pr.labels, &pr.files, &changesets);
+    let mut check = evaluate(
+        config,
+        &pr.head,
+        &pr.author,
+        &pr.labels,
+        &pr.files,
+        &changesets,
+    );
     plan_also(root, config, &mut check, &changesets)?;
     api_check(root, config, &mut check, &changesets)?;
     dry_run_check(root, config, &mut check)?;
@@ -772,7 +783,7 @@ versioning.files = ["Cargo.toml"]
         )
         .unwrap();
         let affected = |files: &[&str]| {
-            evaluate(&config, "feat", &[], &s(files), &[])
+            evaluate(&config, "feat", "", &[], &s(files), &[])
                 .affected
                 .into_iter()
                 .collect::<Vec<_>>()
@@ -801,6 +812,7 @@ versioning.files = ["Cargo.toml"]
         let c = evaluate(
             &config,
             "feat",
+            "",
             &[],
             &s(&["src/lib.rs", ".changeset/x.md"]),
             &cs,
@@ -810,6 +822,7 @@ versioning.files = ["Cargo.toml"]
         let c = evaluate(
             &config,
             "feat",
+            "",
             &[],
             &s(&["src/lib.rs", "livekit-protocol/x.proto", ".changeset/x.md"]),
             &cs,
@@ -820,6 +833,7 @@ versioning.files = ["Cargo.toml"]
         let c = evaluate(
             &config,
             "feat",
+            "",
             &s(&["internal"]),
             &s(&["livekit-protocol/x.proto"]),
             &[],
@@ -828,7 +842,18 @@ versioning.files = ["Cargo.toml"]
 
         let c = evaluate(
             &config,
+            "renovate/serde-1.x",
+            "renovate[bot]",
+            &[],
+            &s(&["livekit-protocol/Cargo.toml"]),
+            &[],
+        );
+        assert_eq!(c.status, Status::Exempt);
+
+        let c = evaluate(
+            &config,
             "feat",
+            "",
             &[],
             &s(&["README.md", ".github/workflows/ci.yml"]),
             &[],
@@ -842,6 +867,7 @@ versioning.files = ["Cargo.toml"]
         let c = evaluate(
             &config,
             "release/livekit-api",
+            "",
             &[],
             &s(&["Cargo.toml"]),
             &[],
@@ -928,6 +954,7 @@ versioning.files = ["Cargo.toml"]
         let mut check = evaluate(
             &config,
             "release/main",
+            "",
             &[],
             &s(&["good/VERSION", "bad/VERSION"]),
             &[],
@@ -984,6 +1011,7 @@ versioning.files = ["Cargo.toml"]
         let mut c = evaluate(
             &config,
             "feat/x",
+            "",
             &[],
             &s(&["b", ".changeset/x.md"]),
             &[Changeset::parse(".changeset/x.md", "---\nlivekit-api: patch\n---\nx\n").unwrap()],
@@ -1017,6 +1045,7 @@ versioning.files = ["Cargo.toml"]
         let c = evaluate(
             &config,
             "feat",
+            "",
             &[],
             &s(&["x", ".changeset/a.md", ".changeset/b.md"]),
             &cs,
@@ -1049,6 +1078,7 @@ versioning.files = ["Cargo.toml"]
         let mut c = evaluate(
             &config,
             "feat",
+            "",
             &[],
             &s(&["core/x", ".changeset/a.md"]),
             &cs,
@@ -1070,9 +1100,9 @@ versioning.files = ["Cargo.toml"]
     #[test]
     fn single_package_repo_path_dot_matches_everything() {
         let config = Config::parse("[packages.x]\npath = \".\"\nversioning.files = [\"package.json\"]\nversioning.changelog = \"CHANGELOG.md\"\n").unwrap();
-        let c = evaluate(&config, "feat", &[], &s(&["src/index.ts"]), &[]);
+        let c = evaluate(&config, "feat", "", &[], &s(&["src/index.ts"]), &[]);
         assert_eq!(c.missing(), ["x"]);
-        let c = evaluate(&config, "feat", &[], &s(&[".changeset/y.md"]), &[]);
+        let c = evaluate(&config, "feat", "", &[], &s(&[".changeset/y.md"]), &[]);
         assert!(
             c.affected.is_empty(),
             "a changeset alone touches no package"
@@ -1085,6 +1115,7 @@ versioning.files = ["Cargo.toml"]
         let c = evaluate(
             &config,
             "feat/x",
+            "",
             &[],
             &s(&["livekit-protocol/a", "livekit-api/b", ".changeset/x.md"]),
             &[Changeset::parse(".changeset/x.md", "---\nlivekit-api: minor\n---\nx\n").unwrap()],

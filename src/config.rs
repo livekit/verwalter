@@ -259,6 +259,11 @@ pub struct Workspace {
 pub struct Check {
     /// PRs carrying this label need no changeset.
     pub exempt_label: String,
+    /// Dependency bots, by their git author name. Their PRs need no
+    /// changeset. Each of their commits that changes the runtime
+    /// dependencies in a package's manifest releases that package as a
+    /// patch, listed under "Updated dependencies".
+    pub dependency_bots: Vec<String>,
     /// Shell command, run in the package's path with the claimed level
     /// and the baseline tag in the environment. It prints the lowest
     /// change kind it can prove the diff needs, `major`, `minor` or
@@ -277,6 +282,7 @@ impl Default for Check {
     fn default() -> Self {
         Self {
             exempt_label: "internal".into(),
+            dependency_bots: vec!["renovate[bot]".into(), "dependabot[bot]".into()],
             api: None,
             publish_dry_run: None,
         }
@@ -945,6 +951,10 @@ release.mode = "tag"
         let c = Config::parse(MONO).unwrap();
         assert_eq!(c.git.base_branch, "main");
         assert_eq!(c.check.exempt_label, "internal");
+        assert_eq!(
+            c.check.dependency_bots,
+            ["renovate[bot]", "dependabot[bot]"]
+        );
         assert_eq!(c.release.branch_prefix, "release/");
         assert_eq!(c.release.label, "release");
         assert_eq!(c.release.author, "verwalter-release[bot]");

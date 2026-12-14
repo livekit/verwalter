@@ -1655,6 +1655,30 @@ fn publish_runs_dependencies_first_and_blocks_dependents_of_a_failure() {
     assert!(verwalter::publish::failed(&outcomes));
     fs::remove_file(root.join("order")).unwrap();
 
+    // Spec: WorkflowPublishesInDependencyOrder. A version the registry
+    // has is `exists`, also behind a failed dependency.
+    write(
+        root,
+        "verwalter.toml",
+        &format!("{base}\n[publish]\nregistry = \"crates\"\ncommand = 'false'\n"),
+    );
+    let only_api = |url: &str| -> Result<u16> {
+        Ok(if url.contains("livekit-api") {
+            200
+        } else {
+            404
+        })
+    };
+    let outcomes =
+        verwalter::publish::run(&Repo::load(root).unwrap(), &opts, &only_api, &no_gh).unwrap();
+    let by: std::collections::BTreeMap<&str, &str> = outcomes
+        .iter()
+        .map(|o| (o.package.as_str(), o.status))
+        .collect();
+    assert_eq!(by["livekit-protocol"], "failed");
+    assert_eq!(by["livekit-api"], "exists");
+    assert_eq!(by["livekit"], "blocked");
+
     // api fails: livekit does not depend on it and still publishes.
     let repo = with_command("[ {package} != livekit-api ]");
     let outcomes = verwalter::publish::run(
@@ -2056,6 +2080,126 @@ fn changesets_are_attributed_to_their_pr_or_commit() {
     );
 }
 
+// Spec: DependencyUpdate. A bot commit that changes a package's runtime
+// dependencies releases it as a patch, unless it is in the tag of the
+// package's version. A workspace dependency counts for the crates that
+// inherit it. Dev dependencies, human commits and livekit, which has no
+// tag, are left out. The updates share one changelog line, each
+// dependency at its newest version, and have no file to delete.
+#[test]
+fn dependency_bot_commits_release_as_a_patch() {
+    let r = fixture("dependency-updates");
+    let root = &r.0;
+    let api = |deps: &str| {
+        format!(
+            "[package]\nname = \"livekit-api\"\nversion = \"0.4.3\"\n\n[dependencies]\nlivekit-protocol = {{ workspace = true }}\ntokio = {{ workspace = true }}\n{deps}"
+        )
+    };
+    let workspace = |tokio: &str| {
+        format!(
+            "[workspace]\nmembers = [\"livekit-protocol\", \"livekit-api\", \"livekit\"]\n\n[workspace.dependencies]\nlivekit-protocol = {{ version = \"0.3.1\", path = \"livekit-protocol\" }}\nlivekit-api = {{ version = \"0.4.3\", path = \"livekit-api\" }}\ntokio = \"{tokio}\"\n"
+        )
+    };
+    let commit = |author: &str, file: &str, content: &str, subject: &str| {
+        write(root, file, content);
+        let author = format!("--author={author} <bot@example.com>");
+        git(root, &["commit", "-q", "-a", &author, "-m", subject]);
+        git(root, &["rev-parse", "HEAD"])
+    };
+    write(root, "Cargo.toml", &workspace("1.0.0"));
+    commit(
+        "dependabot[bot]",
+        "livekit-api/Cargo.toml",
+        &api("serde = \"1.0.1\"\n"),
+        "Bump serde from 1.0.0 to 1.0.1 (#1)",
+    );
+    git(root, &["tag", "livekit-api-v0.4.3"]);
+    git(root, &["tag", "livekit-protocol-v0.3.1"]);
+    commit(
+        "dependabot[bot]",
+        "livekit-api/Cargo.toml",
+        &api("serde = \"1.0.2\"\n"),
+        "Bump serde from 1.0.1 to 1.0.2 (#2)",
+    );
+    commit(
+        "renovate[bot]",
+        "livekit-api/Cargo.toml",
+        &api("serde = \"1.0.2\"\n\n[dev-dependencies]\nmockall = \"0.13\"\n"),
+        "Update Rust crate mockall to v0.13 (#3)",
+    );
+    commit(
+        "Lukas",
+        "livekit-api/Cargo.toml",
+        &api("serde = \"1.0.2\"\nlog = \"0.4\"\n\n[dev-dependencies]\nmockall = \"0.13\"\n"),
+        "Log requests (#4)",
+    );
+    commit(
+        "renovate[bot]",
+        "Cargo.toml",
+        &workspace("1.1.0"),
+        "Update Rust crate tokio to v1.1.0 (#5)",
+    );
+    commit(
+        "renovate[bot]",
+        "livekit/Cargo.toml",
+        "[package]\nname = \"livekit\"\nversion = \"0.7.0\"\n\n[dependencies]\nlivekit-protocol = { workspace = true }\nserde = \"1.0.2\"\n",
+        "Update Rust crate serde to v1.0.2 (#6)",
+    );
+    git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+    let mut repo = Repo::load(root).unwrap();
+    repo.dependency_updates().unwrap();
+    let files: Vec<&str> = repo.changesets.iter().map(|c| c.file.as_str()).collect();
+    assert_eq!(files, ["external dependencies"]);
+    let releases = plan(
+        &repo.packages,
+        &repo.changesets,
+        repo.config.versioning.dependent_bump_level,
+    );
+    let planned: Vec<String> = releases
+        .iter()
+        .map(|r| format!("{} {}", r.package, r.to))
+        .collect();
+    assert_eq!(planned, ["livekit-api 0.4.4"]);
+    branches::create(&repo, &releases, "origin/main").unwrap();
+    assert!(
+        git(root, &["show", "release/main:livekit-api/CHANGELOG.md"]).contains(
+            "## 0.4.4\n\n### Patch Changes\n\n- Updated external dependencies: serde@1.0.2, tokio@1.1.0\n"
+        )
+    );
+
+    // With an in-repo dependency released too, each gets its line, and the
+    // changeset file is deleted.
+    write(
+        root,
+        ".changeset/proto.md",
+        "---\nlivekit-protocol: minor\n---\nNew field\n",
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "changeset"]);
+    git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+    let mut repo = Repo::load(root).unwrap();
+    repo.dependency_updates().unwrap();
+    let releases = plan(
+        &repo.packages,
+        &repo.changesets,
+        repo.config.versioning.dependent_bump_level,
+    );
+    branches::create(&repo, &releases, "origin/main").unwrap();
+    assert!(
+        git(root, &["show", "release/main:livekit-api/CHANGELOG.md"]).contains(
+            "- Updated dependencies: livekit-protocol@0.4.0\n- Updated external dependencies: serde@1.0.2, tokio@1.1.0\n"
+        )
+    );
+    assert!(
+        git(
+            root,
+            &["ls-tree", "--name-only", "release/main", ".changeset/"]
+        )
+        .is_empty()
+    );
+}
+
 // Spec: ApiCheckOnCoveredPackages. The command's answer is a change kind;
 // the claimed level is a digit. livekit-api is 0.4.3, so a breaking change
 // needs minor and a patch changeset is too low. livekit at 0.7.0 claims
@@ -2092,7 +2236,7 @@ fn api_check_compares_the_claimed_level_with_the_commands_answer() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let mut check = verwalter::check::evaluate(&config, "feat", &[], &changed, &changesets);
+    let mut check = verwalter::check::evaluate(&config, "feat", "", &[], &changed, &changesets);
     assert_eq!(check.status, verwalter::check::Status::Passed);
     verwalter::check::api_check(root, &config, &mut check, &changesets).unwrap();
     assert_eq!(check.status, verwalter::check::Status::Failed);
@@ -2120,6 +2264,7 @@ fn api_check_compares_the_claimed_level_with_the_commands_answer() {
     let mut check = verwalter::check::evaluate(
         &config,
         "feat",
+        "",
         &["internal".to_string()],
         &changed,
         &changesets,

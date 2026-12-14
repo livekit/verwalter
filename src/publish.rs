@@ -225,6 +225,35 @@ fn workspace_outcomes(repo: &Repo, c: &Candidate, ok: bool, http: Http) -> Resul
     Ok(out)
 }
 
+/// The `exists` outcomes of a candidate whose dependency failed: one per
+/// package it stands for, when the registry has them all. Empty otherwise,
+/// also when the registry does not answer: the candidate is then blocked.
+/// goproxy is not asked, because the request is its publish.
+fn on_registry(repo: &Repo, name: &str, c: &Candidate, http: Http) -> Vec<Outcome> {
+    if c.command.is_empty() {
+        return Vec::new();
+    }
+    let own = [(name.to_string(), c.version.clone(), c.tag.clone())];
+    let units = if c.members.is_empty() {
+        &own[..]
+    } else {
+        &c.members
+    };
+    let there = |(m, v, _): &(String, crate::Version, String)| {
+        matches!(
+            registry::exists(registry::version_url(&repo.config, m, v), http),
+            Ok(Some(true))
+        )
+    };
+    if !units.iter().all(there) {
+        return Vec::new();
+    }
+    units
+        .iter()
+        .map(|(m, v, t)| outcome(m, v, t, "exists", "already on the registry"))
+        .collect()
+}
+
 /// Time between two questions to a registry that does not show a version yet.
 pub const POLL: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -459,14 +488,29 @@ pub fn run(
                         .iter()
                         .find(|d| matches!(done.get(*d).copied(), Some("failed" | "blocked")))
                     {
-                        done.insert(name.clone(), "blocked");
-                        outcomes.push(outcome(
-                            name,
-                            &c.version,
-                            &c.tag,
-                            "blocked",
-                            format!("{dep} did not publish"),
-                        ));
+                        // Spec: WorkflowPublishesInDependencyOrder. A version
+                        // the registry has is `exists`, also behind a failed
+                        // dependency, so its draft release is still flipped.
+                        let there = on_registry(repo, name, c, http);
+                        let status = if there.is_empty() {
+                            "blocked"
+                        } else {
+                            "exists"
+                        };
+                        done.insert(name.clone(), status);
+                        if there.is_empty() {
+                            outcomes.push(outcome(
+                                name,
+                                &c.version,
+                                &c.tag,
+                                "blocked",
+                                format!("{dep} did not publish"),
+                            ));
+                        }
+                        for o in there {
+                            done.insert(o.package.clone(), "exists");
+                            outcomes.push(o);
+                        }
                         progressed = true;
                     }
                 }
