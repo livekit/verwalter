@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.1
+
+### Patch Changes
+
+- Keep the line endings and the final newline of each file the release PR edits - [#166](https://github.com/livekit/verwalter/pull/166) ([@lukasIO](https://github.com/lukasIO))
+
 ## 0.34.0
 
 ### Minor Changes
