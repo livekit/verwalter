@@ -62,6 +62,7 @@ pub fn apply(
         }
         let before = fs::read_to_string(&path)?;
         let after = handler::write_version(rel, regex, &before, dependency, &release.to)?;
+        let after = keep_endings(&before, after);
         if after != before {
             fs::write(&path, after)?;
             if !written.contains(&path) {
@@ -167,7 +168,11 @@ pub fn apply(
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => "# Changelog\n".to_string(),
             other => other.with_context(|| changelog.clone())?,
         };
-        let after = insert_entry(&before, &render_entry(release, changesets, plan));
+        let after = insert_entry(
+            &before.replace("\r\n", "\n"),
+            &render_entry(release, changesets, plan),
+        );
+        let after = keep_endings(&before, after);
         if after != before {
             fs::write(&path, after)?;
             written.push(path);
@@ -271,6 +276,24 @@ fn insert_entry(changelog: &str, entry: &str) -> String {
     };
     let sep = if tail.is_empty() { "" } else { "\n" };
     format!("{head}{entry}{sep}{tail}")
+}
+
+/// Give `after` the line ending and the final newline of `before`. A JSON
+/// file comes back from its serializer with neither, and a changelog
+/// entry is rendered with `\n`. A file that mixes line endings keeps
+/// what the edit gave it.
+fn keep_endings(before: &str, mut after: String) -> String {
+    let newlines = before.matches('\n').count();
+    let crlf = newlines > 0 && newlines == before.matches("\r\n").count();
+    if crlf {
+        after = after.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    if before.ends_with('\n') && !after.ends_with('\n') {
+        after.push_str(if crlf { "\r\n" } else { "\n" });
+    } else if !before.is_empty() && !before.ends_with('\n') {
+        after.truncate(after.trim_end_matches(['\r', '\n']).len());
+    }
+    after
 }
 
 #[cfg(test)]
@@ -466,6 +489,51 @@ versioning.changelog = "CHANGELOG.md"
         assert_eq!(
             repo.read("livekit-api/CHANGELOG.md"),
             "# Changelog\n\n## 0.4.4\n\n### Patch Changes\n\n- Updated dependencies: livekit-protocol@0.4.0\n"
+        );
+    }
+
+    #[test]
+    fn line_endings_and_final_newline_stay() {
+        let repo = Repo::new("endings");
+        let write = |rel: &str, content: &str| fs::write(repo.0.join(rel), content).unwrap();
+        write(
+            "livekit-protocol/package.json",
+            "{\r\n  \"name\": \"livekit-protocol\",\r\n  \"version\": \"0.3.1\"\r\n}\r\n",
+        );
+        write(
+            "livekit-protocol/CHANGELOG.md",
+            "# Changelog\r\n\r\n## 0.3.1\r\n\r\n- old fix\r\n",
+        );
+        // No final newline, and `\n`.
+        write(
+            "livekit-protocol/deno.json",
+            "{\n  \"version\": \"0.3.1\"\n}",
+        );
+        let config = Config::parse(
+            "[packages.livekit-protocol]\npath = \"livekit-protocol\"\nversioning.files = [\"package.json\", \"deno.json\"]\nversioning.changelog = \"CHANGELOG.md\"\n",
+        )
+        .unwrap();
+        let state = vec![PackageState::new(
+            "livekit-protocol",
+            "0.3.1".parse().unwrap(),
+            vec![],
+        )];
+        let changesets =
+            [Changeset::parse("a.md", "---\nlivekit-protocol: minor\n---\nx\n").unwrap()];
+        let p = plan(&state, &changesets, BumpLevel::Patch);
+
+        apply(&repo.0, &config, &state, &changesets, &p, &p[0]).unwrap();
+        assert_eq!(
+            repo.read("livekit-protocol/package.json"),
+            "{\r\n  \"name\": \"livekit-protocol\",\r\n  \"version\": \"0.4.0\"\r\n}\r\n"
+        );
+        assert_eq!(
+            repo.read("livekit-protocol/CHANGELOG.md"),
+            "# Changelog\r\n\r\n## 0.4.0\r\n\r\n### Minor Changes\r\n\r\n- x\r\n\r\n## 0.3.1\r\n\r\n- old fix\r\n"
+        );
+        assert_eq!(
+            repo.read("livekit-protocol/deno.json"),
+            "{\n  \"version\": \"0.4.0\"\n}"
         );
     }
 
