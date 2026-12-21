@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.2
+
+### Patch Changes
+
+- Name the GitHub release of a single-package repository after its tag - [#169](https://github.com/livekit/verwalter/pull/169) ([@lukasIO](https://github.com/lukasIO))
+
 ## 0.34.1
 
 ### Patch Changes
