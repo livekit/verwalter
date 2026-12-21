@@ -290,7 +290,7 @@ fn release_one(
                     assets_fit_the_tag()?;
                 }
                 let notes = changelog_section(&changelog, &version.to_string());
-                let title = format!("{name} {version}");
+                let title = repo.config.release_title(name, version);
                 let draft = repo.config.draft(name) && !options.publish;
                 // Spec: RequiredAssetsBeforePublic. A release created
                 // public has only the assets of this run.
