@@ -910,6 +910,16 @@ impl Config {
             .replace("{version}", &version.to_string())
     }
 
+    /// The title of the GitHub release: the tag when the repository has one
+    /// package, else `<package> <version>`.
+    pub fn release_title(&self, package: &str, version: &crate::Version) -> String {
+        if self.packages.len() == 1 {
+            self.tag_for(package, version)
+        } else {
+            format!("{package} {version}")
+        }
+    }
+
     /// The inverse of `tag_for`: the version a tag of this package carries.
     pub fn version_from_tag(&self, package: &str, tag: &str) -> Option<crate::Version> {
         let template = self.tag_template(package).replace("{package}", package);
@@ -1134,6 +1144,8 @@ release.mode = "tag_and_release"
 
         let single = Config::parse(SINGLE).unwrap();
         assert_eq!(single.tag_for("livekit-client", &v), "v1.2.0");
+        assert_eq!(single.release_title("livekit-client", &v), "v1.2.0");
+        assert_eq!(mono.release_title("livekit-ffi", &v), "livekit-ffi 1.2.0");
         assert_eq!(
             single.packages["livekit-client"].release.mode,
             ReleaseMode::Tag
