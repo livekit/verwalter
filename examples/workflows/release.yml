@@ -6,7 +6,7 @@ name: Release
 
 on:
   # No `branches` filter: an rc PR from pre-release.yml targets the branch
-  # the workflow was run on, and a maintenance branch has its own release
+  # of its `target` input, and a maintenance branch has its own release
   # PR. The `gate` job decides which PRs release.
   pull_request:
     types: [closed]
@@ -35,7 +35,7 @@ jobs:
   # Only a run by hand, or a merged release PR or rc PR that the tool
   # opened: the branch name alone would let any pushed `release/*` branch
   # trigger a publish. The author is `[release].author` in verwalter.toml:
-  # the GitHub App of `app-client-id`, or github-actions[bot] without one.
+  # the GitHub App behind `broker-url`, or github-actions[bot] without one.
   gate:
     runs-on: ubuntu-latest
     permissions:

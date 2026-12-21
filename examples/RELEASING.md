@@ -44,7 +44,7 @@ A release is complete when:
 
 ## Pre-release
 
-<`gh workflow run pre-release.yml --ref <branch>`, or "not used".>
+<`gh workflow run pre-release.yml -f target=<branch>`, or "not used".>
 
 ## A release failed
 

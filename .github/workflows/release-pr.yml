@@ -7,6 +7,7 @@ on:
 # The verwalter-release App token does the writes.
 permissions:
   contents: read
+  id-token: write # the token broker checks the OIDC token of the job
 
 concurrency:
   group: release-pr
@@ -16,19 +17,22 @@ jobs:
   pr:
     runs-on: ubuntu-latest
     steps:
-      # Pushes and PRs made with github.token start no workflows, so the
-      # release PR would get no CI. The App token does not have this limit.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        id: app
-        with:
-          client-id: ${{ secrets.VERWALTER_RELEASE_CLIENT_ID }}
-          private-key: ${{ secrets.VERWALTER_RELEASE_APP_KEY }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ steps.app.outputs.token }} # git push uses it
+          persist-credentials: false # git push uses the App token, not github.token
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      # Pushes and PRs made with github.token start no workflows, so the
+      # release PR would get no CI. The App token does not have this limit.
+      # The token broker holds the App key and gives this job a token for
+      # this repository. This repo builds the tool from source instead of
+      # using the action.
+      - id: app
+        run: cargo run --quiet -- token --broker "$BROKER_URL"
+        env:
+          BROKER_URL: ${{ vars.VERWALTER_BROKER_URL }}
       - run: |
+          gh auth setup-git # git push takes the token from GH_TOKEN
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           cargo run --quiet -- pr
