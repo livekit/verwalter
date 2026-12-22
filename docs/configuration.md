@@ -49,6 +49,7 @@ changelog = "CHANGELOG.md"       # default; relative to the package's path. `fal
 fixed = [["livekit-ffi", "livekit-ffi-node"]]  # groups that release at one shared version. A trailing `*` matches a name prefix: "livekit-ffi-*"
 dependent_bump_level = "patch"   # default
 prerelease_label = "rc"          # 1.6.0-rc.1, written as 1.6.0rc1 in pyproject.toml and .py files
+prerelease_changelog = false     # default: a pre-release writes no changelog entry; its GitHub release takes its notes from the pending changesets. `true` writes one
 
 [release]                        # the release PR, the tag and the GitHub release
 branch_prefix = "release/"       # default

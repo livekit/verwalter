@@ -170,6 +170,11 @@
           "description": "Pre-release label: `1.6.0-rc.1`. Written as PEP 440 in pyproject.toml and .py files\n(`1.6.0rc1`; `alpha` and `beta` become `a` and `b`).",
           "type": "string",
           "default": "rc"
+        },
+        "prerelease_changelog": {
+          "description": "Write a changelog entry for a pre-release too. Default: off. The\nfinal release lists every change of its pre-releases. Off, the\nGitHub release of a pre-release takes its notes from the pending\nchangesets, and a pre-release version without a tag is released\nas is.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

@@ -13,7 +13,9 @@ use crate::{
     config::ReleaseMode,
     git,
     github::{self, Command as _},
+    plan::PlannedRelease,
     repo::Repo,
+    version::BumpLevel,
 };
 
 /// One line of the handoff to the publish workflow.
@@ -152,12 +154,17 @@ fn resume_hint(e: anyhow::Error, package: &str, options: &Options) -> anyhow::Er
 
 /// Spec: ReleaseNeedsChangelogEntry. The release branch always writes an
 /// entry; a version edited by hand has none and, without a tag, is not a
-/// release. A package without a changelog has nothing to tell them apart.
+/// release. A package without a changelog has nothing to tell them apart,
+/// and neither has a pre-release without `versioning.prerelease_changelog`.
 pub fn lacks_changelog_entry(
     root: &Path,
+    config: &crate::config::Config,
     package: &crate::config::Package,
     version: &crate::Version,
 ) -> bool {
+    if version.is_prerelease() && !config.versioning.prerelease_changelog {
+        return false;
+    }
     let heading = format!("## {version}");
     package.versioning.changelog.as_ref().is_some_and(|c| {
         !fs::read_to_string(root.join(c))
@@ -194,7 +201,8 @@ fn release_one(
         .map(|c| fs::read_to_string(root.join(c)).unwrap_or_default())
         .unwrap_or_default();
     if !git::ref_exists(root, &tag) {
-        if options.package.is_none() && lacks_changelog_entry(root, package, version) {
+        if options.package.is_none() && lacks_changelog_entry(root, &repo.config, package, version)
+        {
             eprintln!(
                 "warning: {name} {version} has no tag and no changelog entry; not released (edited by hand?). `release --package {name}` releases it anyway"
             );
@@ -289,7 +297,10 @@ fn release_one(
                 if !options.assets.is_empty() {
                     assets_fit_the_tag()?;
                 }
-                let notes = changelog_section(&changelog, &version.to_string());
+                let mut notes = changelog_section(&changelog, &version.to_string());
+                if notes.is_empty() && version.is_prerelease() {
+                    notes = prerelease_notes(repo, name);
+                }
                 let title = repo.config.release_title(name, version);
                 let draft = repo.config.draft(name) && !options.publish;
                 // Spec: RequiredAssetsBeforePublic. A release created
@@ -425,6 +436,61 @@ fn remote_has_tag(root: &Path, remote: &str, tag: &str) -> Result<bool> {
         &["ls-remote", "--tags", remote, &format!("refs/tags/{tag}")],
     )?
     .is_empty())
+}
+
+/// Notes of a pre-release without a changelog entry
+/// (config.versioning.prerelease_changelog is off): its pending
+/// changesets, as the entry would list them. The changesets stay until
+/// the final release, and every package at a pre-release version is in
+/// the rc.
+fn prerelease_notes(repo: &Repo, name: &str) -> String {
+    let in_rc = |n: &str| {
+        repo.packages
+            .iter()
+            .any(|p| p.name == n && p.version.is_prerelease())
+    };
+    let plan: Vec<PlannedRelease> = repo
+        .packages
+        .iter()
+        .filter(|p| p.version.is_prerelease())
+        .map(|p| {
+            let pending = repo
+                .changesets
+                .iter()
+                .filter_map(|c| c.unreleased_for(&p.name).map(|level| (level, &c.file)));
+            PlannedRelease {
+                package: p.name.clone(),
+                // Not the rc itself: that reads as a promotion.
+                from: p
+                    .version
+                    .stable_component()
+                    .to_string()
+                    .parse()
+                    .expect("a stable version"),
+                to: p.version.clone(),
+                level: pending
+                    .clone()
+                    .map(|(level, _)| level)
+                    .max()
+                    .unwrap_or(BumpLevel::Patch),
+                changesets: pending.map(|(_, file)| file.clone()).collect(),
+                bumped_dependencies: p
+                    .dependencies
+                    .iter()
+                    .filter(|d| in_rc(d))
+                    .cloned()
+                    .collect(),
+                fixed_with: p.fixed_with.clone(),
+            }
+        })
+        .collect();
+    let Some(release) = plan.iter().find(|r| r.package == name) else {
+        return String::new();
+    };
+    crate::apply::render_entry(release, &repo.changesets, &plan)
+        .trim_start_matches(|c| c != '\n')
+        .trim()
+        .to_string()
 }
 
 /// The body under `## <version>` up to the next `## `.
