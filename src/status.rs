@@ -138,6 +138,13 @@ pub fn status(repo: &Repo, remote: &str, gh: &dyn github::Client) -> Result<Vec<
                 "tag {tag} is not on {remote}: git push {remote} {tag}, then verwalter release --package {}",
                 p.name
             )
+        } else if release_state == "none" && repo.config.draft(&p.name) {
+            // GitHub shows a draft only to a token that can write, so a
+            // token that can only read gets "no release" for it.
+            format!(
+                "tagged, no GitHub release that this token can see. With write access to contents: verwalter release --package {} [--asset <file>...]. With read access only, the release can be a draft that waits for: verwalter publish",
+                p.name
+            )
         } else if release_state == "none" {
             format!(
                 "tagged, no GitHub release: verwalter release --package {} [--asset <file>...]",
@@ -186,6 +193,9 @@ pub fn status(repo: &Repo, remote: &str, gh: &dyn github::Client) -> Result<Vec<
                 lacks.push(format!("tag {tag} is not on {remote}"));
             }
             match release_state.as_str() {
+                "none" if repo.config.draft(&p.name) => lacks.push(
+                    "no GitHub release that this token can see (a draft needs write access)".into(),
+                ),
                 "none" => lacks.push("no GitHub release".into()),
                 "draft" => lacks.push("the GitHub release is a draft".into()),
                 "unknown" => lacks.push("the state of the GitHub release is unknown".into()),
