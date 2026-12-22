@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  id-token: write # the token broker checks the OIDC token of the job
 
 concurrency:
   group: release-prs
@@ -25,6 +26,7 @@ jobs:
         with:
           command: pr
           # A GitHub App token lets the release PRs trigger CI; the default
-          # github.token does not. Without these secrets, github.token is used.
-          app-client-id: ${{ secrets.VERWALTER_RELEASE_CLIENT_ID }}
-          app-private-key: ${{ secrets.VERWALTER_RELEASE_APP_KEY }}
+          # github.token does not. The token broker gives the job one
+          # (docs/action.md, "The token broker"). Without the variable,
+          # github.token is used.
+          broker-url: ${{ vars.VERWALTER_BROKER_URL }}

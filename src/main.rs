@@ -126,6 +126,12 @@ enum Command {
     },
     /// In a GitHub Actions workflow: say whether this run is a release run
     Gate,
+    /// In a GitHub Actions workflow: get a GitHub App token from a token broker
+    Token {
+        /// URL of the broker
+        #[arg(long, value_name = "URL")]
+        broker: String,
+    },
 }
 
 /// A file as the checkout is most often a glob that the shell expanded
@@ -219,6 +225,20 @@ fn run(cli: Cli) -> Result<()> {
         let answer = if decision.release { "yes" } else { "no" };
         println!("release run: {answer}: {}", decision.reason);
         return gate::write_output(&decision);
+    }
+    // No checkout and no config: the job and the broker decide.
+    if let Command::Token { broker } = &command {
+        let env = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
+        let oidc = env("ACTIONS_ID_TOKEN_REQUEST_URL").zip(env("ACTIONS_ID_TOKEN_REQUEST_TOKEN"));
+        let token = verwalter::broker::token(broker, oidc, &verwalter::broker::curl)?;
+        // In a workflow the token is the `token` output of the step, and
+        // the log hides it. Elsewhere it is the output of the command.
+        if std::env::var_os("GITHUB_OUTPUT").is_some() {
+            println!("::add-mask::{token}");
+            return github::append_output(&format!("token={token}\n"));
+        }
+        println!("{token}");
+        return Ok(());
     }
     let (root, config_path) = locate(root, config)?;
     // Under `--dry-run`, every gh write is printed instead of run.
@@ -496,7 +516,9 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", release::write_outputs(&released)?);
             Ok(())
         }
-        Command::Check { .. } | Command::Gate => unreachable!("returned above"),
+        Command::Check { .. } | Command::Gate | Command::Token { .. } => {
+            unreachable!("returned above")
+        }
     }
 }
 

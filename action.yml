@@ -9,8 +9,11 @@ inputs:
     description: Pull request number for `check`. Defaults to the event's pull request.
     default: ${{ github.event.pull_request.number }}
   token:
-    description: GitHub token with contents and pull-requests write for `pr` and `release`. Ignored when `app-client-id` is set.
+    description: GitHub token with contents and pull-requests write for `pr` and `release`. Ignored when `broker-url` or `app-client-id` is set.
     default: ${{ github.token }}
+  broker-url:
+    description: URL of a token broker that holds the key of a GitHub App. The action sends the OIDC token of the job to it and uses the installation token it returns in place of `token`. The job needs `id-token` write.
+    default: ""
   app-client-id:
     description: Client ID of a GitHub App. With `app-private-key`, the action makes an installation token for this repository and uses it in place of `token`.
     default: ""
@@ -56,9 +59,19 @@ outputs:
 runs:
   using: composite
   steps:
+    # `check` runs commands from the pull request: `[check].api` and the
+    # publish dry runs. They must not get a token of the App, and code in
+    # a job that has the App key can read the key.
+    - name: Refuse the App for check
+      if: inputs.command == 'check' && (inputs.broker-url != '' || inputs.app-client-id != '')
+      shell: bash
+      run: |
+        echo "::error::do not pass broker-url, app-client-id or app-private-key to the check command: it runs commands from the pull request. Remove these inputs."
+        exit 1
+
     - name: Make GitHub App token
       id: app
-      if: inputs.app-client-id != ''
+      if: inputs.broker-url == '' && inputs.app-client-id != ''
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         client-id: ${{ inputs.app-client-id }}
@@ -86,15 +99,27 @@ runs:
           exit 0
         fi
         mkdir -p "$DIR"
-        if [ -n "$TARGET" ] && gh release download "v$VERSION" --repo livekit/verwalter --pattern "verwalter-$TARGET.tar.gz" --output - | tar -xz -C "$DIR"; then
-          echo "$DIR" >> "$GITHUB_PATH"
-          exit 0
+        ASSET="verwalter-$TARGET.tar.gz"
+        if [ -n "$TARGET" ] && gh release download "v$VERSION" --repo livekit/verwalter --pattern "$ASSET" --dir "$DIR"; then
+          # A release asset can be replaced after the release. The binary
+          # runs only when GitHub attests that the file is the asset of
+          # the release as it was published: that needs an immutable
+          # release. No checksum can be in this file: the binary is built
+          # after the commit that the action is pinned to.
+          if gh release verify-asset "v$VERSION" "$DIR/$ASSET" --repo livekit/verwalter; then
+            tar -xzf "$DIR/$ASSET" -C "$DIR"
+            rm "$DIR/$ASSET"
+            echo "$DIR" >> "$GITHUB_PATH"
+            exit 0
+          fi
+          rm -f "$DIR/$ASSET"
+          echo "::warning::the binary of verwalter v$VERSION has no valid release attestation and is not used"
         fi
-        # No release binary to download: build from the action's own
+        # No release binary to use: build from the action's own
         # checkout. The build is cached by the hash of the sources, not by
         # the ref, because a branch ref moves.
         if [ "$VERSION" != "$CHECKOUT" ]; then
-          echo "::error::cannot download verwalter v$VERSION, and the action checkout is v$CHECKOUT to build from"
+          echo "::error::no verified binary of verwalter v$VERSION, and the action checkout is v$CHECKOUT to build from"
           exit 1
         fi
         HASH=$(cd "$GITHUB_ACTION_PATH" && find src Cargo.toml Cargo.lock rust-toolchain.toml -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)
@@ -127,11 +152,21 @@ runs:
         path: ${{ runner.temp }}/verwalter-build
         key: ${{ steps.install.outputs.key }}
 
+    # The broker checks the OIDC token of the job (repository, branch,
+    # workflow) and answers with an installation token for the repository.
+    - name: Get a token from the broker
+      id: broker
+      if: inputs.broker-url != ''
+      shell: bash
+      env:
+        BROKER_URL: ${{ inputs.broker-url }}
+      run: verwalter token --broker "$BROKER_URL"
+
     - name: Run verwalter ${{ inputs.command }}
       id: run
       shell: bash
       env:
-        GH_TOKEN: ${{ steps.app.outputs.token || inputs.token }}
+        GH_TOKEN: ${{ steps.broker.outputs.token || steps.app.outputs.token || inputs.token }}
         COMMAND: ${{ inputs.command }}
         PR: ${{ inputs.pr }}
         ARGS: ${{ inputs.args }}

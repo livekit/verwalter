@@ -94,7 +94,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      - run: cargo run --quiet -- publish --releases '${{ needs.release.outputs.releases }}'
+      - run: cargo run --quiet -- publish --releases "$RELEASES"
         env:
+          RELEASES: ${{ needs.release.outputs.releases }} # not in the script: the shell would run a quote in it
           GH_TOKEN: ${{ github.token }}
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

@@ -42,7 +42,7 @@ and an addition is `patch`. A dependent needs no changeset.
 | Release | Merge the release PR. The release workflow does the rest. |
 | The release PR is missing or stale | `verwalter pr` |
 | A release PR into a maintenance branch | Set `[git] base_branch` on that branch. See [action.md](action.md#the-workflows). |
-| An rc of everything with a pending changeset | `gh workflow run pre-release.yml --ref <branch>`, or locally `verwalter pre-release --target <branch>` |
+| An rc of everything with a pending changeset | `gh workflow run pre-release.yml -f target=<branch>`, or locally `verwalter pre-release --target <branch>` |
 
 Never edit a version or the release PR by hand. A fix goes to `main`
 with its own changeset.
