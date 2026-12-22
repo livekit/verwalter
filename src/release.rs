@@ -155,7 +155,7 @@ fn resume_hint(e: anyhow::Error, package: &str, options: &Options) -> anyhow::Er
 /// Spec: ReleaseNeedsChangelogEntry. The release branch always writes an
 /// entry; a version edited by hand has none and, without a tag, is not a
 /// release. A package without a changelog has nothing to tell them apart,
-/// and neither has a pre-release without `versioning.prerelease_changelog`.
+/// and neither has a pre-release with `versioning.prerelease_changelog = false`.
 pub fn lacks_changelog_entry(
     root: &Path,
     config: &crate::config::Config,
@@ -439,7 +439,7 @@ fn remote_has_tag(root: &Path, remote: &str, tag: &str) -> Result<bool> {
 }
 
 /// Notes of a pre-release without a changelog entry
-/// (config.versioning.prerelease_changelog is off): its pending
+/// (config.versioning.prerelease_changelog is false): its pending
 /// changesets, as the entry would list them. The changesets stay until
 /// the final release, and every package at a pre-release version is in
 /// the rc.

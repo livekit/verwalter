@@ -172,9 +172,9 @@
           "default": "rc"
         },
         "prerelease_changelog": {
-          "description": "Write a changelog entry for a pre-release too. Default: off. The\nfinal release lists every change of its pre-releases. Off, the\nGitHub release of a pre-release takes its notes from the pending\nchangesets, and a pre-release version without a tag is released\nas is.",
+          "description": "Write a changelog entry for a pre-release too. Default: on.\n`false` writes none: the final release lists every change of its\npre-releases. The GitHub release of a pre-release then takes its\nnotes from the pending changesets, and a pre-release version\nwithout a tag is released as is.",
           "type": "boolean",
-          "default": false
+          "default": true
         }
       },
       "additionalProperties": false

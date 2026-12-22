@@ -310,11 +310,11 @@ pub struct Versioning {
     /// Pre-release label: `1.6.0-rc.1`. Written as PEP 440 in pyproject.toml and .py files
     /// (`1.6.0rc1`; `alpha` and `beta` become `a` and `b`).
     pub prerelease_label: String,
-    /// Write a changelog entry for a pre-release too. Default: off. The
-    /// final release lists every change of its pre-releases. Off, the
-    /// GitHub release of a pre-release takes its notes from the pending
-    /// changesets, and a pre-release version without a tag is released
-    /// as is.
+    /// Write a changelog entry for a pre-release too. Default: on.
+    /// `false` writes none: the final release lists every change of its
+    /// pre-releases. The GitHub release of a pre-release then takes its
+    /// notes from the pending changesets, and a pre-release version
+    /// without a tag is released as is.
     pub prerelease_changelog: bool,
 }
 
@@ -326,7 +326,7 @@ impl Default for Versioning {
             fixed: Vec::new(),
             dependent_bump_level: BumpLevel::Patch,
             prerelease_label: "rc".into(),
-            prerelease_changelog: false,
+            prerelease_changelog: true,
         }
     }
 }

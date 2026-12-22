@@ -162,7 +162,7 @@ pub fn apply(
     }
 
     // Changelog, unless the package keeps none or this is a pre-release
-    // and config.versioning.prerelease_changelog is off.
+    // and config.versioning.prerelease_changelog is false.
     if let Some(changelog) = &package.versioning.changelog
         && (config.versioning.prerelease_changelog || !release.to.is_prerelease())
     {

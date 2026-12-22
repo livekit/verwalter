@@ -505,12 +505,19 @@ fn maintenance_release_is_not_marked_latest() {
     assert!(create.contains("--latest=false"), "{create}");
 }
 
-// Spec: config.versioning.prerelease_changelog. An rc has no changelog
-// entry by default: its release notes come from the pending changesets.
+// Spec: config.versioning.prerelease_changelog. false: an rc has no
+// changelog entry, is released without one, and its release notes come
+// from the pending changesets.
 #[test]
 fn release_of_an_rc_takes_its_notes_from_pending_changesets() {
     let r = fixture("release-rc-notes");
     let root = &r.0;
+    let cfg = fs::read_to_string(root.join("verwalter.toml")).unwrap();
+    write(
+        root,
+        "verwalter.toml",
+        &format!("{cfg}\n[versioning]\nprerelease_changelog = false\n"),
+    );
     let _remote = remote(root, "rc-notes");
     git(root, &["tag", "livekit-protocol-v0.3.1"]);
     git(root, &["tag", "livekit-api-v0.4.3"]);
@@ -678,6 +685,12 @@ fn release_with_assets_then_abandon() {
 fn prerelease_opens_an_rc_pr_without_consuming_changesets() {
     let r = fixture("rc");
     let root = &r.0;
+    let cfg = fs::read_to_string(root.join("verwalter.toml")).unwrap();
+    write(
+        root,
+        "verwalter.toml",
+        &format!("{cfg}\n[versioning]\nprerelease_changelog = false\n"),
+    );
     // The current version was tagged before the changeset landed.
     git(root, &["tag", "livekit-protocol-v0.3.1"]);
     write(
@@ -732,7 +745,7 @@ fn prerelease_opens_an_rc_pr_without_consuming_changesets() {
         git(root, &["show", "release/main-rc:Cargo.lock"])
             .contains("name = \"livekit-protocol\"\nversion = \"0.4.0-rc.1\"")
     );
-    // Default: a pre-release writes no changelog entry.
+    // prerelease_changelog = false: no changelog entry.
     assert!(
         !git(
             root,
@@ -782,9 +795,7 @@ fn prerelease_of_a_fixed_group_member_covers_the_group() {
     write(
         root,
         "verwalter.toml",
-        &format!(
-            "{cfg}\n[versioning]\nfixed = [[\"livekit-protocol\", \"livekit-api\"]]\nprerelease_changelog = true\n"
-        ),
+        &format!("{cfg}\n[versioning]\nfixed = [[\"livekit-protocol\", \"livekit-api\"]]\n"),
     );
     write(
         root,
@@ -841,7 +852,7 @@ fn prerelease_of_a_fixed_group_member_covers_the_group() {
     assert!(
         git(root, &["show", "release/main-rc:livekit-api/CHANGELOG.md"])
             .contains("- Updated dependencies: livekit-protocol@0.5.0-rc.1"),
-        "prerelease_changelog is on. api depends on protocol, so the dependency line wins over the group line, as in a release plan"
+        "api depends on protocol, so the dependency line wins over the group line, as in a release plan"
     );
 
     // The final release plan aligns the group the same way.
