@@ -329,7 +329,7 @@ verify:
       with:
         ref: ${{ github.event.pull_request.merge_commit_sha || inputs.ref || github.sha }}
         fetch-depth: 0
-    - uses: livekit/verwalter@v0.34.2
+    - uses: livekit/verwalter@v0.35.0
       with:
         command: status
         args: --check

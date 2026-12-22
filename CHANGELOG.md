@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.0
+
+### Minor Changes
+
+- `[versioning] prerelease_changelog = false` writes no changelog entry for a pre-release. Its GitHub release takes its notes from the pending changesets. - [#172](https://github.com/livekit/verwalter/pull/172) ([@lukasIO](https://github.com/lukasIO))
+
 ## 0.34.2
 
 ### Patch Changes
