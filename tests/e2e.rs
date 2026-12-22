@@ -1193,6 +1193,61 @@ fn status_reports_state_and_next_step() {
     );
 }
 
+// GitHub shows a draft only to a token that can write. For a package that
+// is released as a draft, "no release" can thus be a hidden draft.
+#[test]
+fn status_says_that_a_missing_release_can_be_a_hidden_draft() {
+    let r = fixture("status-hidden-draft");
+    let root = &r.0;
+    let _remote = remote(root, "status-hidden-draft");
+    let config = fs::read_to_string(root.join("verwalter.toml")).unwrap();
+    write(
+        root,
+        "verwalter.toml",
+        &format!("{config}\n[packages.livekit-api.release]\ndraft = true\n"),
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "draft"]);
+    for tag in ["livekit-protocol-v0.3.1", "livekit-api-v0.4.3"] {
+        git(root, &["tag", tag]);
+        git(root, &["push", "-q", "origin", tag]);
+    }
+    let repo = Repo::load(root).unwrap();
+    // No release for each tag.
+    let gh = MockClient(|args: &[&str]| -> Result<String> {
+        match args {
+            ["api", "graphql", ..] => Ok(String::new()),
+            _ => Err(anyhow!("not found")),
+        }
+    });
+    let rows = verwalter::status::status(&repo, "origin", &gh).unwrap();
+    let by = |n: &str| rows.iter().find(|r| r.package == n).unwrap();
+
+    let api = by("livekit-api");
+    assert!(
+        api.next_step.contains("can be a draft"),
+        "{}",
+        api.next_step
+    );
+    assert!(
+        api.incomplete
+            .as_deref()
+            .unwrap()
+            .starts_with("no GitHub release that this token can see (a draft needs write access)"),
+        "{:?}",
+        api.incomplete
+    );
+    // A package that is not released as a draft keeps the plain text.
+    let protocol = by("livekit-protocol");
+    assert!(
+        protocol
+            .next_step
+            .starts_with("tagged, no GitHub release: "),
+        "{}",
+        protocol.next_step
+    );
+}
+
 // Spec: Release.is_complete. `status --check` fails for a row with
 // `incomplete` set.
 #[test]
