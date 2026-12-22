@@ -402,7 +402,9 @@ entity Release {
 
     -- The release PR always writes one. A version with none was edited
     -- by hand, not released by a release PR.
-    has_changelog_entry: changelog_has_entry(package.changelog_file, version)
+    -- A pre-release has none to write when
+    -- config.versioning.prerelease_changelog is false, so it counts as having one.
+    has_changelog_entry: changelog_has_entry(package.changelog_file, version) or (version.is_prerelease and not config.versioning.prerelease_changelog)
     -- RequiredAssetsBeforePublic: every name in package.required_assets
     -- is on the GitHub release, or among the assets of the run that
     -- creates it. The tool makes no release public without them: the run
@@ -497,7 +499,11 @@ config {
     -- prerelease_label: label of on-demand pre-releases: 1.6.0-rc.1.
     -- Spelling per file format is the handler's job (PEP 440 in
     -- pyproject.toml: 1.6.0rc1).
-    versioning: { files: Set<VersionedFile>?, changelog: String? = "CHANGELOG.md", fixed: Set<Set<Package>> = {}, dependent_bump_level: BumpLevel = patch, prerelease_label: String = "rc" }
+    -- prerelease_changelog: a pre-release writes a changelog entry too.
+    -- false, it writes none: the final release lists every change,
+    -- ReleaseNeedsChangelogEntry does not apply to a pre-release, and
+    -- its GitHub release takes its notes from the pending changesets.
+    versioning: { files: Set<VersionedFile>?, changelog: String? = "CHANGELOG.md", fixed: Set<Set<Package>> = {}, dependent_bump_level: BumpLevel = patch, prerelease_label: String = "rc", prerelease_changelog: Boolean = true }
     -- The release PR, the tag and the GitHub release. Release PRs are
     -- recognisable by branch prefix and label so that repo workflows can
     -- gate them (approvals, registry checks). That gating is a workflow
@@ -686,8 +692,8 @@ rule CloseReleasePullRequestWithNothingPending {
 -- dependent never ships against a dependency whose change is only on
 -- the branch. Dependents without a changeset are not pre-released and
 -- not pinned to the rc. The rc branch bumps the carried packages' own
--- files, their entries in config.workspace.pin_files, the pins among them and
--- their changelogs.
+-- files, their entries in config.workspace.pin_files, the pins among them and,
+-- unless config.versioning.prerelease_changelog is false, their changelogs.
 rule MaintainerRequestsPreRelease {
     when: MaintainerRequestsPreRelease(maintainer, repository, target_branch)
     let carried = filter(Packages, p => p.repository = repository and p.has_pending_change).flat_map(p => fixed_group_of(p, config.versioning.fixed))

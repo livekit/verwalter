@@ -505,6 +505,60 @@ fn maintenance_release_is_not_marked_latest() {
     assert!(create.contains("--latest=false"), "{create}");
 }
 
+// Spec: config.versioning.prerelease_changelog. false: an rc has no
+// changelog entry, is released without one, and its release notes come
+// from the pending changesets.
+#[test]
+fn release_of_an_rc_takes_its_notes_from_pending_changesets() {
+    let r = fixture("release-rc-notes");
+    let root = &r.0;
+    let cfg = fs::read_to_string(root.join("verwalter.toml")).unwrap();
+    write(
+        root,
+        "verwalter.toml",
+        &format!("{cfg}\n[versioning]\nprerelease_changelog = false\n"),
+    );
+    let _remote = remote(root, "rc-notes");
+    git(root, &["tag", "livekit-protocol-v0.3.1"]);
+    git(root, &["tag", "livekit-api-v0.4.3"]);
+    git(root, &["tag", "livekit-v0.7.0"]);
+    git(root, &["push", "-q", "origin", "--tags"]);
+    write(
+        root,
+        ".changeset/ndc.md",
+        "---\nlivekit: minor\n---\nNegotiated data channels\n",
+    );
+    write(
+        root,
+        "livekit/Cargo.toml",
+        "[package]\nname = \"livekit\"\nversion = \"0.8.0-rc.1\"\n\n[dependencies]\nlivekit-protocol = { workspace = true }\n",
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "pre-release: livekit 0.8.0-rc.1"]);
+
+    let repo = Repo::load(root).unwrap();
+    let calls = std::cell::RefCell::new(Vec::<String>::new());
+    let gh = MockClient(|args: &[&str]| -> Result<String> {
+        calls.borrow_mut().push(args.join(" "));
+        match args {
+            ["api", "graphql", "-f", "tag=livekit-v0.8.0-rc.1", ..] => Ok(String::new()),
+            ["api", "graphql", ..] => Ok(r#"{"isDraft":false,"asset_count":0}"#.into()),
+            _ => Ok(String::new()),
+        }
+    });
+    verwalter::release::run(&repo, "origin", &Default::default(), &gh).unwrap();
+    let create = calls
+        .borrow()
+        .iter()
+        .find(|c| c.starts_with("release create livekit-v0.8.0-rc.1"))
+        .unwrap()
+        .clone();
+    assert!(
+        create.contains("--notes ### Minor Changes\n\n- Negotiated data channels"),
+        "{create}"
+    );
+}
+
 #[test]
 fn release_resumes_a_tag_without_github_release() {
     let r = fixture("release-resume");
@@ -631,6 +685,12 @@ fn release_with_assets_then_abandon() {
 fn prerelease_opens_an_rc_pr_without_consuming_changesets() {
     let r = fixture("rc");
     let root = &r.0;
+    let cfg = fs::read_to_string(root.join("verwalter.toml")).unwrap();
+    write(
+        root,
+        "verwalter.toml",
+        &format!("{cfg}\n[versioning]\nprerelease_changelog = false\n"),
+    );
     // The current version was tagged before the changeset landed.
     git(root, &["tag", "livekit-protocol-v0.3.1"]);
     write(
@@ -685,8 +745,9 @@ fn prerelease_opens_an_rc_pr_without_consuming_changesets() {
         git(root, &["show", "release/main-rc:Cargo.lock"])
             .contains("name = \"livekit-protocol\"\nversion = \"0.4.0-rc.1\"")
     );
+    // prerelease_changelog = false: no changelog entry.
     assert!(
-        git(
+        !git(
             root,
             &["show", "release/main-rc:livekit-protocol/CHANGELOG.md"]
         )

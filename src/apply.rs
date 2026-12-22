@@ -161,8 +161,11 @@ pub fn apply(
         }
     }
 
-    // Changelog, unless the package keeps none.
-    if let Some(changelog) = &package.versioning.changelog {
+    // Changelog, unless the package keeps none or this is a pre-release
+    // and config.versioning.prerelease_changelog is false.
+    if let Some(changelog) = &package.versioning.changelog
+        && (config.versioning.prerelease_changelog || !release.to.is_prerelease())
+    {
         let path = root.join(changelog);
         let before = match fs::read_to_string(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => "# Changelog\n".to_string(),

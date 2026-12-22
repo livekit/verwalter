@@ -180,7 +180,7 @@ pub fn status(repo: &Repo, remote: &str, gh: &dyn github::Client) -> Result<Vec<
         let mut lacks: Vec<String> = Vec::new();
         if package.release.mode != ReleaseMode::None
             && !(tag_state == "missing"
-                && crate::release::lacks_changelog_entry(root, package, &p.version))
+                && crate::release::lacks_changelog_entry(root, &repo.config, package, &p.version))
         {
             if !on_remote {
                 lacks.push(format!("tag {tag} is not on {remote}"));
